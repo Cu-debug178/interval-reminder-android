@@ -45,14 +45,14 @@
 
 ## Phase 2 — 手势完成度
 
-文件：`Sheet.java`、`MainActivity.java`（SwipeGrid）、`ReviewActivity.java`、`WordMapView.java`、`ConnectionImageActivity.java`、`DrawingView.java`。
+文件：`Motion.java`、`Sheet.java`、`MainActivity.java`（SwipeGrid）、`ReviewActivity.java`、`WordMapView.java`、`ConnectionImageActivity.java`、`DrawingView.java`。
 
-- [ ] **Sheet 拖拽关闭**：面板下拉跟手（遮罩同步变淡）、速度/位移判定关闭、上拉橡皮筋；点外与返回键语义不变；含输入框的 Sheet 拖拽不与输入冲突（拖拽只认面板顶部把手区与非滚动区）。
-- [ ] **日历横滑跟随**：月份网格横拖 1:1 位移、松手按速度/位移翻月或回弹；与纵向滚动的方向锁保持；左右按钮等价路径保留。
-- [ ] **复习下滑升级**：阈值后渐进阻尼（橡皮筋）；多指防护（active pointer id，第二指按下取消判定）；回弹/提交动画全程可打断复核。
-- [ ] **画布惯性**：导图与图片查看器松手 fling（速度衰减+边界钳制）；双击缩放打断行为保持。
-- [ ] **绘图平滑**：笔迹中点二次贝塞尔平滑。
-- 验收：按交互 skill §8 清单逐项自检并附 Before/After 表；真机（小米 15）复测跟手与打断；减动效下手势仍可用且落位无动画残留。
+- [x] **Sheet 拖拽关闭**：面板下拉跟手（遮罩同步变淡）、速度/位移判定关闭、上拉橡皮筋；点外与返回键语义不变；含输入框/可滚动内容的 Sheet 拖拽只认顶部把手区（标题区，≥48dp），不与输入/滚动冲突。
+- [x] **日历横滑跟随**：月份网格横拖 1:1 位移、松手按速度/位移翻月或回弹；与纵向滚动的方向锁保持；左右按钮等价路径保留。
+- [x] **复习下滑升级**：阈值后渐进阻尼（橡皮筋）；多指防护（active pointer id，第二指按下取消判定）；回弹/提交动画全程可打断复核。
+- [x] **画布惯性**：导图与图片查看器松手 fling（速度衰减+边界钳制）；双击缩放打断行为保持。
+- [x] **绘图平滑**：笔迹中点二次贝塞尔平滑（含历史采样点、圆形线帽/拐角与单指追踪）。
+- 验收：按交互 skill §8 清单逐项自检并附 Before/After 表（见 `docs/agy-phase2-report.md`）；`clean assembleDebug` + `ScheduleTest` 8/8 + `CoreTest` 183/183 全过；减动效下手势仍可用且落位无动画残留。（注：模拟器录屏/连帧截图与小米 15 真机跟手帧感待 ThinkPad / 真机补测）
 
 ## Phase 3 — 等待与空状态
 

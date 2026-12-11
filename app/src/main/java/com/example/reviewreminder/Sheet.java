@@ -1,15 +1,22 @@
 package com.example.reviewreminder;
 
+import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.Context;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.drawable.ColorDrawable;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.VelocityTracker;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.view.Window;
 import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 
 /**
@@ -32,6 +39,9 @@ final class Sheet {
     /** Custom content goes here (between the header and the buttons). */
     final LinearLayout body;
     private final LinearLayout header,list,buttons;
+    private final ScrollView scroll;
+    private final MaxHeight sheetView;
+    private final Scrim root;
     private TextView titleView,messageView;
     private Button primary,secondary;
     private boolean stacked;
@@ -41,6 +51,10 @@ final class Sheet {
     /** Mirrors the platform's cancelable / close-on-touch-outside pair (the window is full screen, so
      *  Dialog itself never sees an "outside" touch; the scrim below handles it). */
     private boolean cancelable=true,closeOnTouchOutside;
+    private static final float BASE_DIM=.32f;
+    private float baseDim=BASE_DIM,lastDim=BASE_DIM;
+    private ValueAnimator dragAnim;
+    private boolean dismissing;
 
     Sheet(Activity a){
         this.a=a;
@@ -56,7 +70,7 @@ final class Sheet {
         View handle=new View(a);handle.setBackground(Theme.shape(a,Theme.HAIRLINE,2));
         LinearLayout.LayoutParams hp=new LinearLayout.LayoutParams(dp(36),dp(4));hp.gravity=Gravity.CENTER_HORIZONTAL;hp.bottomMargin=dp(8);panel.addView(handle,hp);
         header=col();header.setPadding(dp(24),dp(12),dp(24),dp(4));header.setVisibility(View.GONE);panel.addView(header);
-        ScrollView scroll=new ScrollView(a);scroll.setVerticalScrollBarEnabled(false);scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        scroll=new ScrollView(a);scroll.setVerticalScrollBarEnabled(false);scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         LinearLayout inner=col();
         body=col();body.setPadding(dp(24),dp(8),dp(24),0);body.setVisibility(View.GONE);inner.addView(body);
         list=col();list.setPadding(dp(8),dp(4),dp(8),0);list.setVisibility(View.GONE);inner.addView(list);
@@ -66,19 +80,25 @@ final class Sheet {
         // Full-screen, non-floating window: the panel sits flush on the navigation bar (painted the
         // sheet's white) instead of stopping above it, and is capped at a readable width on tablets.
         // Weighted scroll would collapse in WRAP_CONTENT; a max-height wrapper keeps long sheets scrollable.
-        MaxHeight sheetView=new MaxHeight(a,panel);
-        Scrim root=new Scrim(a,sheetView);
+        sheetView=new MaxHeight(a,panel);
+        root=new Scrim(a,sheetView);
         float widthDp=a.getResources().getDisplayMetrics().widthPixels/a.getResources().getDisplayMetrics().density;
         root.addView(sheetView,new FrameLayout.LayoutParams(widthDp>600?dp(600):ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL));
         dialog.setContentView(root);
         dialog.setCanceledOnTouchOutside(true);
-        dialog.setOnDismissListener(d->{open.remove(this);if(userDismiss!=null)userDismiss.run();});
+        dialog.setOnDismissListener(d->{
+            cancelDragAnim();
+            root.recycleTracker();
+            dismissing=false;
+            open.remove(this);
+            if(userDismiss!=null)userDismiss.run();
+        });
         Window w=dialog.getWindow();
         if(w!=null){
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT);
             w.setGravity(Gravity.BOTTOM);
-            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);w.setDimAmount(.32f);
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);w.setDimAmount(BASE_DIM);
             w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             if(!Motion.enabled(a))w.setWindowAnimations(0);
             w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
@@ -88,22 +108,267 @@ final class Sheet {
         }
     }
 
+    private void cancelDragAnim(){
+        if(dragAnim!=null){dragAnim.cancel();dragAnim=null;}
+    }
+
+    /** Updates window dim in sync with panel drag; throttles sub-percent updates to avoid binder churn. */
+    private void updateDim(float factor){
+        if(baseDim<=0f)return;
+        float clamped=Math.max(0f,Math.min(1f,factor));
+        float target=baseDim*clamped;
+        if(Math.abs(target-lastDim)<0.004f&&clamped>0f&&clamped<1f)return;
+        lastDim=target;
+        Window w=dialog.getWindow();
+        if(w!=null&&dialog.isShowing())w.setDimAmount(target);
+    }
+
+    private void applyDragOffset(float transY){
+        boolean hadApron=sheetView.getTranslationY()<0f;
+        sheetView.setTranslationY(transY);
+        if(transY<0f||hadApron)root.invalidate();
+        float panelH=Math.max(dp(120),sheetView.getHeight());
+        float progress=Math.max(0f,Math.min(1f,transY/panelH));
+        updateDim(1f-progress);
+    }
+
+    private static boolean hasInput(View v){
+        if(v==null||v.getVisibility()!=View.VISIBLE)return false;
+        if(v instanceof EditText||v instanceof SeekBar||v instanceof NumberPicker)return true;
+        if(v instanceof ViewGroup){
+            ViewGroup g=(ViewGroup)v;
+            for(int i=0;i<g.getChildCount();i++)if(hasInput(g.getChildAt(i)))return true;
+        }
+        return false;
+    }
+
+    private boolean isScrollable(){return scroll.canScrollVertically(-1)||scroll.canScrollVertically(1);}
+
+    /** Top drag hot zone: at least 48dp touch target, expanding to cover visible header copy. */
+    private int topDragZoneHeight(){
+        int floor=dp(Theme.TOUCH);
+        int headerBottom=header.getVisibility()==View.VISIBLE?header.getBottom():0;
+        return Math.max(floor,headerBottom);
+    }
+
+    private void hideKeyboard(){
+        View focus=dialog.getCurrentFocus();
+        if(focus==null)focus=panel;
+        InputMethodManager imm=(InputMethodManager)a.getSystemService(Context.INPUT_METHOD_SERVICE);
+        if(imm!=null&&focus.getWindowToken()!=null)imm.hideSoftInputFromWindow(focus.getWindowToken(),0);
+    }
+
     /**
-     * Transparent full-window layer around the panel. A tap that starts and ends outside the panel
-     * cancels the sheet (when the dialog allows it); touches inside the panel that no control takes
-     * are swallowed so they never fall through. Deliberately not "clickable", so it adds no
-     * accessibility node and no ripple.
+     * Full-window stationary layer around the panel. Handles two gestures in stationary coordinates
+     * (so VelocityTracker never suffers feedback drift while {@code sheetView} translates):
+     *   1. Outside tap cancels the sheet when allowed.
+     *   2. Vertical drag on the sheet translates 1:1 downward (fading scrim in sync), rubber-bands
+     *      upward with a seamless white bottom apron, and dismisses by >1/3 height or downward flick.
+     * Sheets containing inputs or scrollable overflow restrict drag start to the top handle/header
+     * zone so dragging never fights text editing or scrolling. Deliberately not "clickable", so it
+     * adds no accessibility node and no ripple.
      */
     private final class Scrim extends FrameLayout {
-        private final View sheetView;private boolean downOutside;
-        Scrim(Activity a,View sheetView){super(a);this.sheetView=sheetView;}
-        private boolean outside(MotionEvent e){return e.getY()<sheetView.getTop()||e.getX()<sheetView.getLeft()||e.getX()>=sheetView.getRight();}
+        private final View sheetView;
+        private final int slop;
+        private final float flingVelocity,upRubberMax;
+        private final Paint apronPaint=new Paint();
+        private boolean downOutside,canDragFromDown,dragging,crossedThreshold;
+        private int activePointerId=MotionEvent.INVALID_POINTER_ID;
+        private float downX,downY,dragOriginY,startTransY;
+        private VelocityTracker tracker;
+
+        Scrim(Activity a,View sheetView){
+            super(a);
+            this.sheetView=sheetView;
+            slop=ViewConfiguration.get(a).getScaledTouchSlop();
+            flingVelocity=dp(650);
+            upRubberMax=dp(28);
+            apronPaint.setColor(Theme.SURFACE);
+            apronPaint.setStyle(Paint.Style.FILL);
+        }
+
+        private boolean outside(MotionEvent e){
+            float top=sheetView.getTop()+sheetView.getTranslationY();
+            return e.getY()<top||e.getX()<sheetView.getLeft()||e.getX()>=sheetView.getRight();
+        }
+
+        void recycleTracker(){
+            if(tracker!=null){tracker.recycle();tracker=null;}
+        }
+
+        private void beginGesture(MotionEvent e){
+            downOutside=outside(e);
+            dragging=false;
+            crossedThreshold=false;
+            canDragFromDown=false;
+            activePointerId=MotionEvent.INVALID_POINTER_ID;
+            recycleTracker();
+            if(downOutside)return;
+            // Interrupt any in-flight spring-back or dismiss settle so the user catches the sheet at its current Y.
+            if(dragAnim!=null&&dragAnim.isRunning()){
+                cancelDragAnim();
+                dismissing=false;
+            }
+            activePointerId=e.getPointerId(0);
+            downX=e.getX();
+            downY=e.getY();
+            startTransY=sheetView.getTranslationY();
+            float localY=downY-(sheetView.getTop()+startTransY);
+            boolean restricted=hasInput(panel)||isScrollable();
+            canDragFromDown=cancelable&&(!restricted||localY<=topDragZoneHeight()||startTransY>1f);
+            if(canDragFromDown){
+                tracker=VelocityTracker.obtain();
+                tracker.addMovement(e);
+            }
+            if(canDragFromDown&&startTransY>1f){
+                dragging=true;
+                dragOriginY=downY;
+                float panelH=Math.max(dp(120),sheetView.getHeight());
+                crossedThreshold=startTransY>panelH/3f;
+            }
+        }
+
+        private boolean tryStartDrag(MotionEvent e){
+            if(downOutside||!canDragFromDown||activePointerId==MotionEvent.INVALID_POINTER_ID)return false;
+            int idx=e.findPointerIndex(activePointerId);
+            if(idx<0)return false;
+            if(tracker!=null)tracker.addMovement(e);
+            float dx=e.getX(idx)-downX,dy=e.getY(idx)-downY;
+            // Let horizontal child controls (chips scroller, Segmented) win when motion is predominantly horizontal.
+            if(Math.abs(dx)>slop&&Math.abs(dx)>Math.abs(dy)){canDragFromDown=false;return false;}
+            if(Math.abs(dy)>slop&&Math.abs(dy)>Math.abs(dx)*1.2f){
+                dragging=true;
+                dragOriginY=e.getY(idx);
+                return true;
+            }
+            return false;
+        }
+
+        private void springBack(float vy){
+            dragging=false;
+            crossedThreshold=false;
+            activePointerId=MotionEvent.INVALID_POINTER_ID;
+            recycleTracker();
+            float cur=sheetView.getTranslationY();
+            if(Math.abs(cur)<0.5f){applyDragOffset(0f);return;}
+            float towardZero=cur*vy<0f?Math.abs(vy):0f;
+            int dur=Motion.settleDuration(Math.abs(cur),towardZero,140,Theme.SPRING_BACK_MS);
+            dragAnim=Motion.animateFloat(a,cur,0f,dur,Motion.EASE_OUT,Sheet.this::applyDragOffset,()->dragAnim=null);
+        }
+
+        private void finishDrag(boolean up){
+            float vy=0f;
+            if(tracker!=null&&activePointerId!=MotionEvent.INVALID_POINTER_ID){
+                tracker.computeCurrentVelocity(1000);
+                vy=tracker.getYVelocity(activePointerId);
+            }
+            recycleTracker();
+            dragging=false;
+            crossedThreshold=false;
+            activePointerId=MotionEvent.INVALID_POINTER_ID;
+            float transY=sheetView.getTranslationY();
+            float panelH=Math.max(dp(120),sheetView.getHeight());
+            boolean flingDown=vy>=flingVelocity&&transY>dp(12);
+            boolean flungUp=vy<=-flingVelocity;
+            boolean shouldDismiss=up&&cancelable&&!flungUp&&(transY>panelH/3f||flingDown);
+            if(shouldDismiss){
+                hideKeyboard();
+                dismissing=true;
+                int dur=Motion.settleDuration(Math.max(0f,panelH-transY),Math.max(0f,vy),110,220);
+                dragAnim=Motion.animateFloat(a,transY,panelH,dur,Motion.EASE_OUT,Sheet.this::applyDragOffset,()->{
+                    dragAnim=null;
+                    if(!dismissing)return;
+                    // Clear dialog window exit anim so dialog.cancel() does not replay sheet_out after drag-out.
+                    Window w=dialog.getWindow();
+                    if(w!=null)w.setWindowAnimations(0);
+                    dialog.cancel();
+                });
+            }else{
+                springBack(vy);
+            }
+        }
+
+        @Override public boolean onInterceptTouchEvent(MotionEvent e){
+            int action=e.getActionMasked();
+            if(action==MotionEvent.ACTION_DOWN){
+                beginGesture(e);
+                return dragging;
+            }
+            if(action==MotionEvent.ACTION_POINTER_DOWN){
+                canDragFromDown=false;
+                if(dragging)springBack(0f);
+                return false;
+            }
+            if(action==MotionEvent.ACTION_MOVE){
+                return dragging||tryStartDrag(e);
+            }
+            if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
+                recycleTracker();
+                activePointerId=MotionEvent.INVALID_POINTER_ID;
+                canDragFromDown=false;
+                return false;
+            }
+            return false;
+        }
+
         @Override public boolean onTouchEvent(MotionEvent e){
             int action=e.getActionMasked();
-            if(action==MotionEvent.ACTION_DOWN)downOutside=outside(e);
-            else if(action==MotionEvent.ACTION_UP){if(downOutside&&outside(e)&&cancelable&&closeOnTouchOutside)dialog.cancel();downOutside=false;}
-            else if(action==MotionEvent.ACTION_CANCEL)downOutside=false;
+            if(action==MotionEvent.ACTION_DOWN){
+                // beginGesture already ran in onInterceptTouchEvent when down started inside or outside.
+                return true;
+            }
+            if(action==MotionEvent.ACTION_POINTER_DOWN){
+                canDragFromDown=false;
+                if(dragging)springBack(0f);
+                return true;
+            }
+            if(action==MotionEvent.ACTION_MOVE){
+                if(downOutside)return true;
+                boolean tracked=false;
+                if(!dragging){
+                    if(!tryStartDrag(e))return true;
+                    tracked=true;
+                }
+                int idx=e.findPointerIndex(activePointerId);
+                if(idx<0){springBack(0f);return true;}
+                if(!tracked&&tracker!=null)tracker.addMovement(e);
+                float rawY=startTransY+(e.getY(idx)-dragOriginY);
+                float transY=rawY>=0f?rawY:-Motion.rubberBand(-rawY,upRubberMax,.35f);
+                applyDragOffset(transY);
+                float panelH=Math.max(dp(120),sheetView.getHeight());
+                boolean nowOver=transY>panelH/3f;
+                if(nowOver!=crossedThreshold){
+                    crossedThreshold=nowOver;
+                    if(nowOver)Feedback.tick(sheetView);
+                }
+                return true;
+            }
+            if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
+                if(dragging){
+                    finishDrag(action==MotionEvent.ACTION_UP);
+                    return true;
+                }
+                recycleTracker();
+                activePointerId=MotionEvent.INVALID_POINTER_ID;
+                if(action==MotionEvent.ACTION_UP&&downOutside&&outside(e)&&cancelable&&closeOnTouchOutside){
+                    dialog.cancel();
+                }
+                downOutside=false;
+                canDragFromDown=false;
+                return true;
+            }
             return true;
+        }
+
+        @Override protected void dispatchDraw(Canvas canvas){
+            super.dispatchDraw(canvas);
+            // Seamless white bottom apron while rubber-banding upward so no dark slit peeks under the sheet.
+            float ty=sheetView.getTranslationY();
+            if(ty<0f){
+                float top=sheetView.getBottom()+ty-1f;
+                canvas.drawRect(sheetView.getLeft(),top,sheetView.getRight(),getHeight(),apronPaint);
+            }
         }
     }
 
@@ -187,9 +452,18 @@ final class Sheet {
     Sheet show(){
         if(a.isFinishing())return this;
         if(!dialog.isShowing()){
+            cancelDragAnim();
+            dismissing=false;
+            sheetView.setTranslationY(0f);
             boolean nested=false;
             for(Sheet s:open.keySet())if(s!=this&&s.a==a&&s.isShowing()){nested=true;break;}
-            Window w=dialog.getWindow();if(w!=null)w.setDimAmount(nested?0f:.32f);
+            baseDim=nested?0f:BASE_DIM;
+            lastDim=baseDim;
+            Window w=dialog.getWindow();
+            if(w!=null){
+                w.setDimAmount(baseDim);
+                w.setWindowAnimations(Motion.enabled(a)?R.style.SheetAnimation:0);
+            }
             dialog.show();
             if(dialog.isShowing())open.put(this,Boolean.TRUE);
         }else dialog.show();

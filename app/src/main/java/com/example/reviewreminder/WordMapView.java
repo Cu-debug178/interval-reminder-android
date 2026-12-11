@@ -12,6 +12,7 @@ import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
+import android.widget.OverScroller;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.ArrayDeque;
@@ -91,10 +92,14 @@ final class WordMapView extends View {
 
     private final Matrix matrix=new Matrix();
     private final Matrix inverse=new Matrix();
+    private final float[] matrixValues=new float[9];
+    private final float[] panBounds=new float[4];
     private float currentScale=1f;
     private float minScale=0.35f,maxScale=2.6f;
     private boolean fittedOnce;
     private ValueAnimator animator;
+    private final OverScroller scroller;
+    private final Runnable flingTick=this::stepFling;
 
     private final ScaleGestureDetector scaleDetector;
     private final GestureDetector gestureDetector;
@@ -102,6 +107,7 @@ final class WordMapView extends View {
     WordMapView(Context c){
         super(c);
         density=c.getResources().getDisplayMetrics().density;
+        scroller=new OverScroller(c);
         strokePaint.setStyle(Paint.Style.STROKE);
         edgePaint.setStyle(Paint.Style.STROKE);
         edgePaint.setStrokeCap(Paint.Cap.ROUND);
@@ -115,11 +121,13 @@ final class WordMapView extends View {
         setBackgroundColor(Theme.BG);
 
         scaleDetector=new ScaleGestureDetector(c,new ScaleGestureDetector.SimpleOnScaleGestureListener(){
+            @Override public boolean onScaleBegin(ScaleGestureDetector d){cancelAnim();return true;}
             @Override public boolean onScale(ScaleGestureDetector d){
                 cancelAnim();
                 float target=Math.max(minScale,Math.min(maxScale,currentScale*d.getScaleFactor()));
                 float factor=target/currentScale;
                 matrix.postScale(factor,factor,d.getFocusX(),d.getFocusY());
+                clampTranslation(matrix);
                 updateScale();
                 invalidate();
                 return true;
@@ -130,8 +138,14 @@ final class WordMapView extends View {
             @Override public boolean onScroll(MotionEvent e1,MotionEvent e2,float dx,float dy){
                 if(!scaleDetector.isInProgress()){
                     matrix.postTranslate(-dx,-dy);
+                    clampTranslation(matrix);
                     invalidate();
                 }
+                return true;
+            }
+            @Override public boolean onFling(MotionEvent e1,MotionEvent e2,float vx,float vy){
+                if(scaleDetector.isInProgress()||root==null||contentBounds.isEmpty()||!Motion.enabled(getContext()))return false;
+                startFling(vx,vy);
                 return true;
             }
             @Override public boolean onDoubleTap(MotionEvent e){
@@ -190,11 +204,13 @@ final class WordMapView extends View {
         Matrix next=new Matrix(matrix);
         float ratio=target/currentScale;
         next.postScale(ratio,ratio,fx,fy);
+        clampTranslation(next);
         animateMatrix(next);
     }
 
     void fitToView(boolean animate){
         if(root==null||getWidth()<=0||getHeight()<=0)return;
+        cancelAnim();
         float s=fitScale();
         Matrix target=new Matrix();
         target.postTranslate(-contentBounds.centerX(),-contentBounds.centerY());
@@ -233,8 +249,65 @@ final class WordMapView extends View {
         animator.start();
     }
 
-    private void cancelAnim(){if(animator!=null){animator.cancel();animator=null;}}
-    private void updateScale(){float[] v=new float[9];matrix.getValues(v);currentScale=Math.max(0.01f,v[Matrix.MSCALE_X]);}
+    /** Computes allowed [minTx, maxTx, minTy, maxTy] so at least a readable margin of the map stays in view. */
+    private boolean computePanBounds(float s,float[] out){
+        int vw=getWidth(),vh=getHeight();
+        if(root==null||contentBounds.isEmpty()||vw<=0||vh<=0)return false;
+        float marginX=Math.min(vw*0.35f,dp(96));
+        float marginY=Math.min(vh*0.35f,dp(96));
+        out[0]=marginX-contentBounds.right*s;
+        out[1]=(vw-marginX)-contentBounds.left*s;
+        out[2]=marginY-contentBounds.bottom*s;
+        out[3]=(vh-marginY)-contentBounds.top*s;
+        return out[0]<=out[1]&&out[2]<=out[3];
+    }
+
+    private void clampTranslation(Matrix target){
+        target.getValues(matrixValues);
+        float s=Math.max(0.01f,matrixValues[Matrix.MSCALE_X]);
+        if(!computePanBounds(s,panBounds))return;
+        float tx=matrixValues[Matrix.MTRANS_X],ty=matrixValues[Matrix.MTRANS_Y];
+        float cx=Math.max(panBounds[0],Math.min(panBounds[1],tx));
+        float cy=Math.max(panBounds[2],Math.min(panBounds[3],ty));
+        if(cx!=tx||cy!=ty)target.postTranslate(cx-tx,cy-ty);
+    }
+
+    private void startFling(float vx,float vy){
+        cancelAnim();
+        matrix.getValues(matrixValues);
+        float s=Math.max(0.01f,matrixValues[Matrix.MSCALE_X]);
+        if(!computePanBounds(s,panBounds))return;
+        scroller.fling(
+            Math.round(matrixValues[Matrix.MTRANS_X]),Math.round(matrixValues[Matrix.MTRANS_Y]),
+            Math.round(vx),Math.round(vy),
+            Math.round(panBounds[0]),Math.round(panBounds[1]),
+            Math.round(panBounds[2]),Math.round(panBounds[3])
+        );
+        postOnAnimation(flingTick);
+    }
+
+    private void stepFling(){
+        if(!scroller.computeScrollOffset())return;
+        matrix.getValues(matrixValues);
+        float dx=scroller.getCurrX()-matrixValues[Matrix.MTRANS_X];
+        float dy=scroller.getCurrY()-matrixValues[Matrix.MTRANS_Y];
+        matrix.postTranslate(dx,dy);
+        clampTranslation(matrix);
+        invalidate();
+        if(!scroller.isFinished())postOnAnimation(flingTick);
+    }
+
+    private void cancelAnim(){
+        if(animator!=null){animator.cancel();animator=null;}
+        scroller.forceFinished(true);
+        removeCallbacks(flingTick);
+    }
+    private void updateScale(){matrix.getValues(matrixValues);currentScale=Math.max(0.01f,matrixValues[Matrix.MSCALE_X]);}
+
+    @Override protected void onDetachedFromWindow(){
+        cancelAnim();
+        super.onDetachedFromWindow();
+    }
 
     @Override protected void onSizeChanged(int w,int h,int oldw,int oldh){
         super.onSizeChanged(w,h,oldw,oldh);
@@ -405,9 +478,9 @@ final class WordMapView extends View {
     private void drawDotGrid(Canvas canvas){
         float step=dp(24)*Math.max(0.55f,Math.min(1.6f,currentScale));
         if(step<dp(12))return;
-        float[] v=new float[9];matrix.getValues(v);
-        float ox=((v[Matrix.MTRANS_X]%step)+step)%step;
-        float oy=((v[Matrix.MTRANS_Y]%step)+step)%step;
+        matrix.getValues(matrixValues);
+        float ox=((matrixValues[Matrix.MTRANS_X]%step)+step)%step;
+        float oy=((matrixValues[Matrix.MTRANS_Y]%step)+step)%step;
         float r=dp(1.1f);
         int w=getWidth(),h=getHeight();
         for(float x=ox;x<w;x+=step){

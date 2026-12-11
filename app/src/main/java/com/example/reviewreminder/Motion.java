@@ -1,5 +1,7 @@
 package com.example.reviewreminder;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.app.Activity;
@@ -48,20 +50,84 @@ final class Motion {
         for(int i=0;i<n;i++){View c=parent.getChildAt(i);if(c.getVisibility()!=View.VISIBLE)continue;enter(c,0,i*28);}
     }
 
+    interface FloatConsumer { void accept(float value); }
+
     static void leave(View v,int direction,Runnable next){
+        v.animate().withEndAction(null).cancel();
         if(!enabled(v.getContext())){next.run();return;}
         float d=v.getResources().getDisplayMetrics().density;
-        v.animate().cancel();v.animate().alpha(0).translationX(-direction*16*d).setStartDelay(0).setDuration(Theme.LEAVE_MS).setInterpolator(EASE_IN).withEndAction(next).start();
+        v.animate().alpha(0).translationX(-direction*16*d).setStartDelay(0).setDuration(Theme.LEAVE_MS).setInterpolator(EASE_IN).withEndAction(next).start();
     }
 
     /** Downward dismissal used by the immersive flashcard swipe-down "忘记" gesture. */
-    static void leaveDown(View v,Runnable next){
-        if(!enabled(v.getContext())){next.run();return;}
+    static void leaveDown(View v,Runnable next){leaveDown(v,0f,next);}
+    /**
+     * Downward dismissal with velocity handoff: when released with downward momentum, uses EASE_OUT
+     * and scales duration to the remaining flight so the card continues smoothly instead of braking.
+     */
+    static void leaveDown(View v,float velocityYPx,Runnable next){
+        v.animate().withEndAction(null).cancel();
+        if(!enabled(v.getContext())){v.setTranslationY(0);v.setScaleX(1);v.setScaleY(1);v.setAlpha(1);next.run();return;}
         float d=v.getResources().getDisplayMetrics().density;
         float targetY=Math.max(v.getTranslationY()+96*d,140*d);
-        v.animate().cancel();
+        float remaining=Math.max(0f,targetY-v.getTranslationY());
+        boolean flung=velocityYPx>1f;
+        int dur=flung?settleDuration(remaining,velocityYPx,100,Theme.LEAVE_MS+40):(Theme.LEAVE_MS+40);
         v.animate().alpha(0).translationY(targetY).scaleX(.95f).scaleY(.95f)
-            .setStartDelay(0).setDuration(Theme.LEAVE_MS+40).setInterpolator(EASE_IN).withEndAction(next).start();
+            .setStartDelay(0).setDuration(dur).setInterpolator(flung?EASE_OUT:EASE_IN).withEndAction(next).start();
+    }
+
+    /**
+     * Asymptotic rubber-band damping (C1-continuous at offset=0 with derivative {@code initialSlope}).
+     * Produces progressive resistance past a boundary or commit threshold without a hard wall.
+     */
+    static float rubberBand(float offset,float maxOffset,float initialSlope){
+        if(offset<=0f||maxOffset<=0f||initialSlope<=0f)return 0f;
+        float scaled=offset*initialSlope;
+        return (maxOffset*scaled)/(maxOffset+scaled);
+    }
+
+    /** Exact inverse of {@link #rubberBand} so re-grabbing a mid-flight view resumes with zero jump. */
+    static float inverseRubberBand(float damped,float maxOffset,float initialSlope){
+        if(damped<=0f||maxOffset<=0f||initialSlope<=0f)return 0f;
+        float clamped=Math.min(damped,maxOffset*0.98f);
+        return (clamped*maxOffset)/(initialSlope*(maxOffset-clamped));
+    }
+
+    /**
+     * Velocity-aware settle duration within [minMs, maxMs]. Faster release velocity toward the
+     * target shortens flight time proportionally so velocity hands off naturally into EASE_OUT.
+     */
+    static int settleDuration(float distancePx,float velocityTowardTargetPx,int minMs,int maxMs){
+        if(distancePx<=1f)return minMs;
+        if(velocityTowardTargetPx<=1f)return maxMs;
+        int ms=Math.round((distancePx/velocityTowardTargetPx)*1000f*1.45f);
+        return Math.max(minMs,Math.min(maxMs,ms));
+    }
+
+    /**
+     * Interruptible float animator for coupled multi-property gestures (e.g. Sheet panel + scrim).
+     * {@code onEnd} only fires on normal completion, never when cancelled by a re-grab.
+     */
+    static ValueAnimator animateFloat(Context c,float from,float to,int durationMs,PathInterpolator interp,FloatConsumer onUpdate,Runnable onEnd){
+        if(!enabled(c)){
+            if(onUpdate!=null)onUpdate.accept(to);
+            if(onEnd!=null)onEnd.run();
+            return null;
+        }
+        ValueAnimator anim=ValueAnimator.ofFloat(from,to);
+        anim.setDuration(Math.max(1,durationMs));
+        anim.setInterpolator(interp==null?EASE_OUT:interp);
+        if(onUpdate!=null)anim.addUpdateListener(a->onUpdate.accept((Float)a.getAnimatedValue()));
+        if(onEnd!=null){
+            final boolean[] canceled={false};
+            anim.addListener(new AnimatorListenerAdapter(){
+                @Override public void onAnimationCancel(Animator animation){canceled[0]=true;}
+                @Override public void onAnimationEnd(Animator animation){if(!canceled[0])onEnd.run();}
+            });
+        }
+        anim.start();
+        return anim;
     }
 
     // ViewPropertyAnimator keeps the last start delay (enter()/stagger() set one), so every later
@@ -97,11 +163,35 @@ final class Motion {
     }
 
     /** Returns a dragged view smoothly to rest (translationY=0, scale=1). */
-    static void springBack(View v){
+    static void springBack(View v){springBack(v,0f);}
+    static void springBack(View v,float velocityYPx){
         if(v==null)return;
-        v.animate().cancel();
+        v.animate().withEndAction(null).cancel();
         if(!enabled(v.getContext())){v.setTranslationY(0);v.setScaleX(1);v.setScaleY(1);return;}
-        v.animate().translationY(0).scaleX(1).scaleY(1).setStartDelay(0).setDuration(Theme.SPRING_BACK_MS).setInterpolator(EASE_OUT).withEndAction(null).start();
+        float towardZero=v.getTranslationY()*velocityYPx<0f?Math.abs(velocityYPx):0f;
+        int dur=settleDuration(Math.abs(v.getTranslationY()),towardZero,140,Theme.SPRING_BACK_MS);
+        v.animate().translationY(0).scaleX(1).scaleY(1).setStartDelay(0).setDuration(dur).setInterpolator(EASE_OUT).withEndAction(null).start();
+    }
+
+    /** Returns a horizontally dragged view smoothly to rest (translationX=0, alpha=1). */
+    static void springBackX(View v,float velocityXPx){
+        if(v==null)return;
+        v.animate().withEndAction(null).cancel();
+        if(!enabled(v.getContext())){v.setTranslationX(0);v.setAlpha(1);return;}
+        float towardZero=v.getTranslationX()*velocityXPx<0f?Math.abs(velocityXPx):0f;
+        int dur=settleDuration(Math.abs(v.getTranslationX()),towardZero,140,Theme.SPRING_BACK_MS);
+        v.animate().translationX(0).alpha(1).setStartDelay(0).setDuration(dur).setInterpolator(EASE_OUT).withEndAction(null).start();
+    }
+
+    /** Commits a horizontal drag by gliding the view out in the drag direction with velocity handoff. */
+    static void swipeOutX(View v,float targetX,float velocityXPx,Runnable next){
+        if(v==null)return;
+        v.animate().withEndAction(null).cancel();
+        if(!enabled(v.getContext())){v.setTranslationX(0);v.setAlpha(1);if(next!=null)next.run();return;}
+        float delta=targetX-v.getTranslationX();
+        float towardTarget=delta*velocityXPx>0f?Math.abs(velocityXPx):0f;
+        int dur=settleDuration(Math.abs(delta),towardTarget,90,150);
+        v.animate().translationX(targetX).alpha(0f).setStartDelay(0).setDuration(dur).setInterpolator(EASE_OUT).withEndAction(next).start();
     }
 
     /** Short asymmetric fade-out with optional vertical drift (e.g. Notice dismiss, swipe cue). */

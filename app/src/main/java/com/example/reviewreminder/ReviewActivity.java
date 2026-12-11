@@ -53,6 +53,8 @@ public final class ReviewActivity extends ScreenActivity {
     private final Feedback interaction=new Feedback();
     private StringBuilder answers=new StringBuilder();
     private View cardView;
+    /** Pending card-advance transition during leave animations; cleared & run immediately if interrupted. */
+    private Runnable pendingTransition;
     private java.util.concurrent.Future<?> pendingAi;
 
     // Session chrome (kept while cards change; rebuilt after the summary).
@@ -144,6 +146,8 @@ public final class ReviewActivity extends ScreenActivity {
     }
 
     @Override protected void onDestroy(){
+        pendingTransition=null;
+        if(cardView!=null)cardView.animate().withEndAction(null).cancel();
         AiClient.cancel(pendingAi);
         if(speech!=null)speech.shutdown();
         interaction.release();
@@ -217,7 +221,14 @@ public final class ReviewActivity extends ScreenActivity {
         progress.set(0,false);
         ui.body.addView(progress,WordUi.lp());
 
-        deck=new FrameLayout(this);
+        // Interrupting touch on the deck finishes any in-flight leave animation immediately so
+        // fast reviewers never wait for the outgoing card to finish sliding off-screen.
+        deck=new FrameLayout(this){
+            @Override public boolean onInterceptTouchEvent(MotionEvent ev){
+                if(ev.getActionMasked()==MotionEvent.ACTION_DOWN&&changing)finishPendingTransition();
+                return super.onInterceptTouchEvent(ev);
+            }
+        };
         deck.setClipChildren(false);
         LinearLayout.LayoutParams dp=new LinearLayout.LayoutParams(-1,0,1);
         dp.topMargin=ui.dp(Theme.SPACE_16);
@@ -479,7 +490,11 @@ public final class ReviewActivity extends ScreenActivity {
     /**
      * Card gestures:
      *   - Tap 1 reveals, Tap 2 marks “记得”
-     *   - Swipe down marks “忘记” (with finger-follow translation, live terracotta cue & haptic)
+     *   - Swipe down marks “忘记” (0.86 follow up to 76dp threshold, C1-continuous progressive rubber-band
+     *     damping past threshold, live terracotta cue & haptic, velocity handoff on release)
+     *   - Multi-touch guard: tracks active pointer id; a second finger cancels the gesture cleanly
+     *   - Full interruptibility: catching a springing-back card resumes seamlessly from current Y;
+     *     touching during a leave transition advances to the next card immediately
      *   - Long-press opens word editor
      */
     private void bindCard(View card){
@@ -490,16 +505,20 @@ public final class ReviewActivity extends ScreenActivity {
         final int slop=ViewConfiguration.get(this).getScaledTouchSlop();
         final int timeout=ViewConfiguration.getLongPressTimeout();
         final float threshold=ui.dp(76);
+        final float linearSlope=0.86f;
+        final float rubberMax=ui.dp(68);
         final float flingDistance=ui.dp(42);
         final float flingVelocity=ui.dp(560);
         final float[] down=new float[2];
-        final boolean[] held={false},dragging={false},crossed={false};
+        final float[] baseDrag={0f};
+        final int[] activePointer={MotionEvent.INVALID_POINTER_ID};
+        final boolean[] held={false},dragging={false},crossed={false},returning={false},multiCanceled={false};
         final VelocityTracker[] tracker={null};
 
         final Runnable longPress=()->{
             held[0]=true;
             card.setPressed(false);
-            card.animate().cancel();
+            card.animate().withEndAction(null).cancel();
             card.setScaleX(1);
             card.setScaleY(1);
             if(changing||currentWord==null||!card.isAttachedToWindow())return;
@@ -510,23 +529,76 @@ public final class ReviewActivity extends ScreenActivity {
         card.setOnTouchListener((view,event)->{
             int action=event.getActionMasked();
             if(action==MotionEvent.ACTION_DOWN){
+                activePointer[0]=event.getPointerId(0);
+                multiCanceled[0]=false;
                 held[0]=false;
                 dragging[0]=false;
-                crossed[0]=false;
                 down[0]=event.getRawX();
                 down[1]=event.getRawY();
                 if(tracker[0]!=null)tracker[0].recycle();
                 tracker[0]=VelocityTracker.obtain();
-                tracker[0].addMovement(event);
+                trackRaw(tracker[0],event);
                 card.removeCallbacks(longPress);
+
+                float curY=view.getTranslationY();
+                view.animate().withEndAction(null).cancel();
+                if(returning[0]&&curY>1f){
+                    // Re-grabbing mid-spring-back: invert the rubber-band curve so follow resumes at curY with zero jump.
+                    returning[0]=false;
+                    float knee=threshold*linearSlope;
+                    baseDrag[0]=curY<=knee?(curY/linearSlope):(threshold+Motion.inverseRubberBand(curY-knee,rubberMax,linearSlope));
+                    dragging[0]=true;
+                    crossed[0]=baseDrag[0]>=threshold;
+                    view.setPressed(false);
+                    if(forgetCue!=null){
+                        forgetCue.animate().withEndAction(null).cancel();
+                        updateForgetCueStyle(crossed[0]);
+                        forgetCue.setAlpha(Math.min(1f,baseDrag[0]/(threshold*0.5f)));
+                        forgetCue.setTranslationY(Math.min(ui.dp(14),curY*0.16f));
+                    }
+                    if(view.getParent()!=null)view.getParent().requestDisallowInterceptTouchEvent(true);
+                    return true;
+                }
+                returning[0]=false;
+                baseDrag[0]=0f;
+                crossed[0]=false;
+                // If caught mid Motion.enter, snap entry offsets so taps/drags start cleanly from rest.
+                if(view.getAlpha()<1f||view.getTranslationX()!=0f||curY!=0f){
+                    view.setAlpha(1f);
+                    view.setTranslationX(0f);
+                    view.setTranslationY(0f);
+                }
                 if(!changing)Feedback.press(view);
                 Motion.pressDown(view,.99f);
                 card.postDelayed(longPress,timeout);
                 return false;
             }
-            if(tracker[0]!=null)tracker[0].addMovement(event);
+
+            if(action==MotionEvent.ACTION_POINTER_DOWN){
+                // Second finger cancels any active press or drag so multi-touch never flings or mis-triggers the card.
+                card.removeCallbacks(longPress);
+                view.setPressed(false);
+                Feedback.releasePress(view);
+                multiCanceled[0]=true;
+                activePointer[0]=MotionEvent.INVALID_POINTER_ID;
+                if(tracker[0]!=null){tracker[0].recycle();tracker[0]=null;}
+                if(dragging[0]){
+                    dragging[0]=false;
+                    crossed[0]=false;
+                    baseDrag[0]=0f;
+                    returning[0]=true;
+                    Motion.springBack(view,0f);
+                    Motion.fadeOut(forgetCue,0,160,this::resetForgetCue);
+                    if(view.getParent()!=null)view.getParent().requestDisallowInterceptTouchEvent(false);
+                }else{
+                    Motion.pressUp(view);
+                }
+                return true;
+            }
 
             if(action==MotionEvent.ACTION_MOVE){
+                if(multiCanceled[0]||activePointer[0]==MotionEvent.INVALID_POINTER_ID||event.findPointerIndex(activePointer[0])<0)return true;
+                trackRaw(tracker[0],event);
                 float dx=event.getRawX()-down[0];
                 float dy=event.getRawY()-down[1];
                 if(Math.hypot(dx,dy)>slop)card.removeCallbacks(longPress);
@@ -534,14 +606,16 @@ public final class ReviewActivity extends ScreenActivity {
                     dragging[0]=true;
                     view.setPressed(false);
                     Feedback.releasePress(view);
-                    view.animate().cancel();
+                    view.animate().withEndAction(null).cancel();
                     if(view.getParent()!=null)view.getParent().requestDisallowInterceptTouchEvent(true);
                 }
                 if(dragging[0]){
-                    float dragY=Math.max(0f,dy);
+                    float dragY=Math.max(0f,baseDrag[0]+dy);
+                    float extraDamped=dragY>threshold?Motion.rubberBand(dragY-threshold,rubberMax,linearSlope):0f;
+                    float transY=dragY<=threshold?(dragY*linearSlope):(threshold*linearSlope+extraDamped);
                     float progressRatio=Math.min(1f,dragY/threshold);
-                    view.setTranslationY(dragY*0.86f);
-                    float s=1f-progressRatio*0.025f;
+                    view.setTranslationY(transY);
+                    float s=1f-progressRatio*0.025f-(extraDamped/rubberMax)*0.01f;
                     view.setScaleX(s);
                     view.setScaleY(s);
                     boolean nowReady=dragY>=threshold;
@@ -552,7 +626,7 @@ public final class ReviewActivity extends ScreenActivity {
                     }
                     if(forgetCue!=null){
                         forgetCue.setAlpha(Math.min(1f,dragY/(threshold*0.5f)));
-                        forgetCue.setTranslationY(Math.min(ui.dp(12),dragY*0.14f));
+                        forgetCue.setTranslationY(Math.min(ui.dp(14),transY*0.16f));
                     }
                     return true;
                 }
@@ -562,23 +636,36 @@ public final class ReviewActivity extends ScreenActivity {
             if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
                 card.removeCallbacks(longPress);
                 Feedback.releasePress(view);
-                float dy=event.getRawY()-down[1];
+                if(multiCanceled[0]){
+                    multiCanceled[0]=false;
+                    activePointer[0]=MotionEvent.INVALID_POINTER_ID;
+                    if(tracker[0]!=null){tracker[0].recycle();tracker[0]=null;}
+                    view.setPressed(false);
+                    return true;
+                }
+                float dragY=Math.max(0f,baseDrag[0]+(event.getRawY()-down[1]));
                 float vy=0f;
                 if(tracker[0]!=null){
+                    trackRaw(tracker[0],event);
                     tracker[0].computeCurrentVelocity(1000);
                     vy=tracker[0].getYVelocity();
                     tracker[0].recycle();
                     tracker[0]=null;
                 }
+                activePointer[0]=MotionEvent.INVALID_POINTER_ID;
                 if(dragging[0]){
                     dragging[0]=false;
-                    boolean commit=action==MotionEvent.ACTION_UP&&!changing
-                        &&(dy>=threshold||(dy>=flingDistance&&vy>=flingVelocity));
+                    baseDrag[0]=0f;
+                    boolean flungUp=vy<=-flingVelocity;
+                    boolean commit=action==MotionEvent.ACTION_UP&&!changing&&!flungUp
+                        &&(dragY>=threshold||(dragY>=flingDistance&&vy>=flingVelocity));
                     if(commit){
+                        returning[0]=false;
                         Motion.fadeOut(forgetCue,0,100,null);
-                        answer(false,session.answered(),view,true);
+                        answer(false,session.answered(),view,true,Math.max(0f,vy));
                     }else{
-                        Motion.springBack(view);
+                        returning[0]=true;
+                        Motion.springBack(view,vy);
                         Motion.fadeOut(forgetCue,0,160,this::resetForgetCue);
                     }
                     return true;
@@ -593,8 +680,25 @@ public final class ReviewActivity extends ScreenActivity {
         card.setOnClickListener(v->{
             if(changing||currentWord==null)return;
             if(!revealed)revealAnswer(v);
-            else answer(true,session.answered(),v,false);
+            else answer(true,session.answered(),v,false,0f);
         });
+    }
+
+    /** Feeds screen-space coordinates to VelocityTracker so card translationY does not attenuate vy. */
+    private static void trackRaw(VelocityTracker vt,MotionEvent e){
+        if(vt==null)return;
+        MotionEvent copy=MotionEvent.obtain(e);
+        copy.setLocation(e.getRawX(),e.getRawY());
+        vt.addMovement(copy);
+        copy.recycle();
+    }
+
+    private void finishPendingTransition(){
+        if(!changing||pendingTransition==null)return;
+        Runnable next=pendingTransition;
+        pendingTransition=null;
+        if(cardView!=null)cardView.animate().withEndAction(null).cancel();
+        next.run();
     }
 
     private void updateForgetCueStyle(boolean ready){
@@ -652,7 +756,7 @@ public final class ReviewActivity extends ScreenActivity {
         speakWordThenExample(currentWord.optString("english"),currentExample,true);
     }
 
-    private void answer(boolean known,int expected,View source,boolean swipeDown){
+    private void answer(boolean known,int expected,View source,boolean swipeDown,float releaseVy){
         if(changing||session.ended()||session.answered()!=expected)return;
         if(known&&!revealed)return;
         boolean firstAttempt=session.attemptsForCurrent()==0;
@@ -682,13 +786,15 @@ public final class ReviewActivity extends ScreenActivity {
         if(!session.ended())counter.setText(counterText());
 
         Runnable next=()->{
+            pendingTransition=null;
             if(isFinishing()||isDestroyed())return;
             changing=false;
             show();
         };
+        pendingTransition=next;
         if(swipeDown){
             enterFrom=0;
-            Motion.leaveDown(cardView,next);
+            Motion.leaveDown(cardView,releaseVy,next);
         }else{
             int toward=known?1:-1;
             enterFrom=-toward;

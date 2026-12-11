@@ -20,6 +20,7 @@ import android.text.style.ForegroundColorSpan;
 import android.text.style.TypefaceSpan;
 import android.view.Gravity;
 import android.view.MotionEvent;
+import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
@@ -924,6 +925,7 @@ public class MainActivity extends ScreenActivity {
     private void calendarPage(){
         ui.largeTitle(content,"日历",null);
         LinearLayout card=ui.card();
+        card.setClipToOutline(true);
         card.setPadding(dp(Theme.SPACE_8),dp(Theme.SPACE_8),dp(Theme.SPACE_8),dp(Theme.SPACE_12));
 
         LinearLayout head=ui.row();
@@ -1025,6 +1027,7 @@ public class MainActivity extends ScreenActivity {
             calendarGrid.addView(line,WordUi.lp());
         }
         if(direction!=0)Motion.enter(calendarGrid,direction>0?1:-1);
+        else{calendarGrid.animate().withEndAction(null).cancel();calendarGrid.setTranslationX(0f);calendarGrid.setAlpha(1f);}
     }
 
     private View dayCell(long value,int number,boolean inMonth,int mark){
@@ -1148,40 +1151,188 @@ public class MainActivity extends ScreenActivity {
         group.addView(row,WordUi.lp());
     }
 
-    /** Month grid that changes month on a horizontal swipe while leaving taps to the day cells. */
+    /**
+     * Month grid with 1:1 horizontal follow, velocity-handed month switch or spring-back, vertical
+     * scroll direction lock, multi-touch guard, and full interruptibility while leaving taps to
+     * individual day cells.
+     */
     private final class SwipeGrid extends LinearLayout {
         private final int slop;
-        private float startX,startY;
-        private boolean swiping;
-        SwipeGrid(Context c){super(c);slop=ViewConfiguration.get(c).getScaledTouchSlop();}
-        private boolean horizontal(MotionEvent e){
-            float dx=e.getX()-startX,dy=e.getY()-startY;
-            return Math.abs(dx)>slop*2&&Math.abs(dx)>Math.abs(dy)*1.5f;
+        private final float flingVelocity;
+        private float downRawX,downRawY,dragOriginX,startTransX;
+        private int activePointerId=MotionEvent.INVALID_POINTER_ID;
+        private boolean swiping,lockedVertical,returning,committing;
+        private int pendingDelta;
+        private VelocityTracker tracker;
+
+        SwipeGrid(Context c){
+            super(c);
+            slop=ViewConfiguration.get(c).getScaledTouchSlop();
+            flingVelocity=dp(480);
         }
-        @Override public boolean onInterceptTouchEvent(MotionEvent e){
-            switch(e.getActionMasked()){
-                case MotionEvent.ACTION_DOWN:startX=e.getX();startY=e.getY();swiping=false;break;
-                case MotionEvent.ACTION_MOVE:
-                    if(!swiping&&horizontal(e)){swiping=true;getParent().requestDisallowInterceptTouchEvent(true);return true;}
-                    break;
-                default:break;
+
+        private void recycleTracker(){
+            if(tracker!=null){tracker.recycle();tracker=null;}
+        }
+
+        /** Feeds screen-space coordinates so translating this grid never corrupts velocity readings. */
+        private void trackRaw(MotionEvent e){
+            if(tracker==null)return;
+            MotionEvent copy=MotionEvent.obtain(e);
+            copy.setLocation(e.getRawX(),e.getRawY());
+            tracker.addMovement(copy);
+            copy.recycle();
+        }
+
+        private void cancelMultiTouch(){
+            recycleTracker();
+            activePointerId=MotionEvent.INVALID_POINTER_ID;
+            lockedVertical=true;
+            if(swiping){
+                swiping=false;
+                returning=true;
+                Motion.springBackX(this,0f);
+            }
+        }
+
+        private void beginTouch(MotionEvent e){
+            if(committing){
+                // Interrupt outgoing commit slide immediately so the next month is ready without waiting.
+                animate().withEndAction(null).cancel();
+                int d=pendingDelta;
+                committing=false;
+                pendingDelta=0;
+                if(d!=0)shiftMonth(d);
+            }
+            activePointerId=e.getPointerId(0);
+            downRawX=e.getRawX();
+            downRawY=e.getRawY();
+            lockedVertical=false;
+            swiping=false;
+            recycleTracker();
+            tracker=VelocityTracker.obtain();
+            trackRaw(e);
+
+            float curX=getTranslationX();
+            if(Math.abs(curX)>1f){
+                animate().withEndAction(null).cancel();
+                if(returning){
+                    // Catching a springing-back grid mid-flight: resume 1:1 from its current X.
+                    startTransX=curX;
+                    dragOriginX=downRawX;
+                    swiping=true;
+                    if(getParent()!=null)getParent().requestDisallowInterceptTouchEvent(true);
+                }else{
+                    // Mid Motion.enter slide: settle immediately so day taps are never blocked.
+                    setTranslationX(0f);
+                    setAlpha(1f);
+                    startTransX=0f;
+                }
+            }else{
+                returning=false;
+                startTransX=0f;
+            }
+        }
+
+        private boolean tryActivateSwipe(MotionEvent e){
+            if(lockedVertical||activePointerId==MotionEvent.INVALID_POINTER_ID)return false;
+            if(e.findPointerIndex(activePointerId)<0)return false;
+            float dx=e.getRawX()-downRawX,dy=e.getRawY()-downRawY;
+            // Vertical scroll wins once vertical travel passes touch slop — never hijack page scroll.
+            if(Math.abs(dy)>slop&&Math.abs(dy)>Math.abs(dx)){lockedVertical=true;return false;}
+            if(Math.abs(dx)>slop&&Math.abs(dx)>Math.abs(dy)*1.35f){
+                swiping=true;
+                returning=false;
+                dragOriginX=e.getRawX();
+                if(getParent()!=null)getParent().requestDisallowInterceptTouchEvent(true);
+                return true;
             }
             return false;
         }
-        @Override public boolean onTouchEvent(MotionEvent e){
+
+        @Override public boolean onInterceptTouchEvent(MotionEvent e){
             switch(e.getActionMasked()){
-                case MotionEvent.ACTION_DOWN:startX=e.getX();startY=e.getY();swiping=false;return true;
+                case MotionEvent.ACTION_DOWN:
+                    beginTouch(e);
+                    return swiping;
+                case MotionEvent.ACTION_POINTER_DOWN:
+                    cancelMultiTouch();
+                    return false;
                 case MotionEvent.ACTION_MOVE:
-                    if(!swiping&&horizontal(e)){swiping=true;getParent().requestDisallowInterceptTouchEvent(true);}
-                    return true;
+                    trackRaw(e);
+                    return swiping||tryActivateSwipe(e);
                 case MotionEvent.ACTION_UP:
-                    float dx=e.getX()-startX;
-                    if(swiping&&Math.abs(dx)>dp(48))shiftMonth(dx<0?1:-1);
-                    swiping=false;
-                    return true;
-                case MotionEvent.ACTION_CANCEL:swiping=false;return true;
-                default:return true;
+                case MotionEvent.ACTION_CANCEL:
+                    recycleTracker();
+                    activePointerId=MotionEvent.INVALID_POINTER_ID;
+                    return false;
+                default:
+                    return false;
             }
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e){
+            int action=e.getActionMasked();
+            if(action==MotionEvent.ACTION_DOWN){
+                // beginTouch already initialized state in onInterceptTouchEvent.
+                return true;
+            }
+            if(action==MotionEvent.ACTION_POINTER_DOWN){
+                cancelMultiTouch();
+                return true;
+            }
+            if(action==MotionEvent.ACTION_MOVE){
+                if(activePointerId==MotionEvent.INVALID_POINTER_ID||e.findPointerIndex(activePointerId)<0)return true;
+                trackRaw(e);
+                if(!swiping&&!tryActivateSwipe(e))return true;
+                float transX=startTransX+(e.getRawX()-dragOriginX);
+                setTranslationX(transX);
+                float w=Math.max(dp(240),getWidth());
+                setAlpha(1f-Math.min(.28f,Math.abs(transX)/w*.45f));
+                return true;
+            }
+            if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
+                float vx=0f;
+                if(tracker!=null&&activePointerId!=MotionEvent.INVALID_POINTER_ID){
+                    tracker.computeCurrentVelocity(1000);
+                    vx=tracker.getXVelocity();
+                }
+                recycleTracker();
+                activePointerId=MotionEvent.INVALID_POINTER_ID;
+                if(swiping){
+                    swiping=false;
+                    float transX=getTranslationX();
+                    float w=Math.max(dp(240),getWidth());
+                    float distThreshold=Math.min(dp(84),w*.28f);
+                    boolean flingCommit=Math.abs(vx)>=flingVelocity&&Math.abs(transX)>=dp(20)&&transX*vx>0f;
+                    boolean flingCancel=Math.abs(vx)>=flingVelocity&&transX*vx<0f;
+                    boolean commit=action==MotionEvent.ACTION_UP&&!flingCancel&&(Math.abs(transX)>=distThreshold||flingCommit);
+                    if(commit){
+                        final int delta=transX<0f?1:-1;
+                        Feedback.tick(this);
+                        float targetX=-delta*Math.max(dp(56),w*.24f);
+                        committing=true;
+                        pendingDelta=delta;
+                        returning=false;
+                        Motion.swipeOutX(this,targetX,vx,()->{
+                            committing=false;
+                            pendingDelta=0;
+                            shiftMonth(delta);
+                        });
+                    }else{
+                        returning=true;
+                        Motion.springBackX(this,vx);
+                    }
+                }
+                return true;
+            }
+            return true;
+        }
+
+        @Override protected void onDetachedFromWindow(){
+            recycleTracker();
+            animate().withEndAction(null).cancel();
+            super.onDetachedFromWindow();
         }
     }
 
