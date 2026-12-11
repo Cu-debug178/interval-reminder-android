@@ -1,5 +1,7 @@
 # 纸与墨 · Paper & Ink — 设计语言
 
+> **本文已被仓库根目录 `DESIGN.md` 取代**（2026-12-11）：现行规范以 `DESIGN.md` 为准，交互细则见 `.agents/skills/interval-interaction/SKILL.md`，重构推进见 `docs/ui-refactor-plan.md`。下文保留为 v0.7 设计语言的历史记录，不再更新。
+>
 > v0.7 起的统一视觉与交互规范。代码唯一来源：`Theme.java`（令牌）、`WordUi.java`（组件）、`Sheet.java`（底部面板）、`Motion.java`（动效）、`Notice.java`（结果提示）、`Segmented` / `StageDots` / `ProgressLine`（小部件）。
 
 ## 1. 气质

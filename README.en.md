@@ -41,12 +41,12 @@ The UI uses native Android property animations, ripple feedback, and transitions
 
 | Interaction | Behavior |
 | --- | --- |
-| Buttons | Ripple feedback and a brief press scale: 70 ms down, 110 ms release |
-| Page entry and return | Short translation and fade, 160-180 ms |
-| Bottom navigation | 80 ms exit, 160 ms entry |
+| Buttons | Ripple feedback and a brief press scale: 90 ms down, 210 ms release |
+| Page entry and return | Short translation and fade, 260 ms (exits are shorter) |
+| Bottom navigation | 120 ms exit, 240 ms entry, sliding in tab order |
 | Card changes | Short horizontal exit followed by entry; repeated taps are guarded |
 | Reveal answer | Reveals in reserved layout space without moving the action buttons |
-| Expand/collapse and row changes | ChangeBounds and Fade transitions, 170 ms |
+| Expand/collapse and row changes | ChangeBounds and Fade transitions, 220 ms |
 
 These durations are design choices, not scientifically established optimal values. Animations can be disabled in Settings and respect the system animation scale. Primary touch targets are at least 48-52 dp; bottom navigation items are approximately 80 x 60 dp.
 
