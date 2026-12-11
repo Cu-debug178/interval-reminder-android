@@ -1,6 +1,5 @@
 package com.example.reviewreminder;
 
-import android.animation.ObjectAnimator;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Paint;
@@ -478,7 +477,7 @@ public final class SpellingActivity extends ScreenActivity {
         Motion.layout(stage);
         hint.setText(message);
         hint.setVisibility(View.VISIBLE);
-        nudge(answerInput);
+        Motion.shake(answerInput);
         answerInput.requestFocus();
     }
 
@@ -547,7 +546,7 @@ public final class SpellingActivity extends ScreenActivity {
         }
         LinearLayout column = ui.col();
         column.setGravity(Gravity.CENTER_HORIZONTAL);
-        TextView number = ui.type(String.valueOf(value), Theme.T_DISPLAY);
+        TextView number = Theme.tnum(ui.type(String.valueOf(value), Theme.T_DISPLAY));
         number.setTextColor(color);
         number.setGravity(Gravity.CENTER);
         column.addView(number, WordUi.lp());
@@ -620,15 +619,6 @@ public final class SpellingActivity extends ScreenActivity {
         } catch (RuntimeException e) {
             return example;
         }
-    }
-
-    private static void nudge(View v) {
-        if (v == null || !Motion.enabled(v.getContext())) return;
-        float d = v.getResources().getDisplayMetrics().density;
-        ObjectAnimator shake = ObjectAnimator.ofFloat(v, View.TRANSLATION_X, 0, -6 * d, 5 * d, -3 * d, 0);
-        shake.setDuration(260);
-        shake.setInterpolator(Motion.EASE);
-        shake.start();
     }
 
     private void showKeyboard(EditText field) {

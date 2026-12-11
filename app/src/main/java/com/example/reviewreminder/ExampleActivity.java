@@ -1,6 +1,5 @@
 package com.example.reviewreminder;
 
-import android.animation.ObjectAnimator;
 import android.content.Context;
 import android.os.Bundle;
 import android.text.Editable;
@@ -279,7 +278,7 @@ public final class ExampleActivity extends ScreenActivity {
         Motion.layout(stage);
         hint.setText(message);
         hint.setVisibility(View.VISIBLE);
-        nudge(exampleInput);
+        Motion.shake(exampleInput);
         exampleInput.requestFocus();
     }
 
@@ -345,15 +344,6 @@ public final class ExampleActivity extends ScreenActivity {
     }
 
     // ── Helpers ──────────────────────────────────────────────────────────────
-
-    private static void nudge(View v) {
-        if (v == null || !Motion.enabled(v.getContext())) return;
-        float d = v.getResources().getDisplayMetrics().density;
-        ObjectAnimator shake = ObjectAnimator.ofFloat(v, View.TRANSLATION_X, 0, -6 * d, 5 * d, -3 * d, 0);
-        shake.setDuration(260);
-        shake.setInterpolator(Motion.EASE);
-        shake.start();
-    }
 
     private void hideKeyboard(View anchor) {
         InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);

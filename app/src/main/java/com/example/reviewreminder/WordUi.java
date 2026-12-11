@@ -44,7 +44,7 @@ final class WordUi {
 
     WordUi(Activity a){this.a=a;}
     int dp(float n){return Theme.dp(a,n);}
-    GradientDrawable bg(int color,int r){return Theme.shape(a,color,r);}
+    Drawable bg(int color,int r){return Theme.shape(a,color,r);}
 
     // ── Text ──────────────────────────────────────────────────────────────────
     TextView text(String value,int size,int color){TextView t=new TextView(a);t.setText(value);t.setTextSize(size);t.setTextColor(color);t.setTypeface(Theme.REGULAR);t.setLineSpacing(0,1.2f);return t;}
@@ -269,8 +269,7 @@ final class WordUi {
         c.setText(label);
         c.setButtonDrawable(null);
         int size=dp(20);
-        GradientDrawable box=Theme.shape(a,Color.TRANSPARENT,5);
-        box.setStroke(Math.max(1,dp(1.5f)),Theme.alpha(Theme.INK_3,.7f));
+        Drawable box=Theme.shape(a,Color.TRANSPARENT,5,Theme.alpha(Theme.INK_3,.7f),1.5f);
         Drawable tick=a.getDrawable(R.drawable.ic_check).mutate();tick.setTint(Color.WHITE);
         LayerDrawable filled=new LayerDrawable(new Drawable[]{Theme.shape(a,Theme.PRIMARY,5),tick});
         int inset=dp(3);filled.setLayerInset(1,inset,inset,inset,inset);
@@ -321,7 +320,7 @@ final class WordUi {
         b.setStateListAnimator(null);b.setElevation(0);
         b.setOnClickListener(action);Motion.press(b,.96f);return b;
     }
-    Button dangerTextButton(String title,View.OnClickListener action){Button b=textButton(title,action);b.setTextColor(Theme.DANGER);Theme.applyRipple(b,Theme.shape(a,Color.TRANSPARENT,Theme.RADIUS_CHIP),0x22B0503A);return b;}
+    Button dangerTextButton(String title,View.OnClickListener action){Button b=textButton(title,action);b.setTextColor(Theme.DANGER);Theme.applyRipple(b,Theme.shape(a,Color.TRANSPARENT,Theme.RADIUS_CHIP),Theme.RIPPLE_DANGER);return b;}
 
     /** Compact tonal pill (36dp) for inline row actions like “任意复习”. */
     Button pill(String title,int icon,View.OnClickListener action){
@@ -413,8 +412,32 @@ final class WordUi {
         return box;
     }
 
-    /** Segmented control for 2–4 short, mutually exclusive options. */
+    /** Segmented control for 2–5 short, mutually exclusive options. */
     Segmented segmented(String[] labels,int selected,Segmented.OnPick change){Segmented s=new Segmented(a,labels,selected);s.setOnPick(change);return s;}
+
+    /**
+     * Task round progress indicator (DESIGN.md §5): uses StageDots for ≤10 rounds and switches to
+     * ProgressLine + “第 X / N 轮” when custom schedules exceed 10 rounds so rows never overflow.
+     */
+    View stageProgress(int total,int done,boolean alert){
+        int safeTotal=Math.max(1,total);
+        int safeDone=Math.max(0,Math.min(done,safeTotal));
+        if(safeTotal<=StageDots.MAX_DOTS)return new StageDots(a,safeTotal,safeDone,alert);
+        LinearLayout bar=row();
+        ProgressLine line=new ProgressLine(a);
+        if(alert)line.color(Theme.DANGER);
+        line.set(safeDone/(float)safeTotal,false);
+        bar.addView(line,new LinearLayout.LayoutParams(0,-2,1));
+        String label=safeDone>=safeTotal?("已完成 "+safeDone+" / "+safeTotal+" 轮"):("第 "+(safeDone+1)+" / "+safeTotal+" 轮");
+        TextView count=Theme.tnum(type(label,Theme.T_CAPTION));
+        count.setTextColor(alert?Theme.DANGER:Theme.INK_2);
+        count.setTypeface(Theme.MEDIUM);
+        LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-2,-2);
+        cp.leftMargin=dp(Theme.SPACE_12);
+        bar.addView(count,cp);
+        bar.setContentDescription("进度 "+safeDone+" / "+safeTotal);
+        return bar;
+    }
 
     // ── Fields ────────────────────────────────────────────────────────────────
     /** Labelled field appended to {@link #body}. */

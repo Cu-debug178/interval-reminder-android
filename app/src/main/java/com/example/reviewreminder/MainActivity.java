@@ -764,7 +764,7 @@ public class MainActivity extends ScreenActivity {
         card.setPadding(dp(Theme.SPACE_20),dp(Theme.SPACE_20),dp(Theme.SPACE_20),dp(Theme.SPACE_12));
 
         LinearLayout top=ui.row();
-        TextView round=ui.type("第 "+(stage+1)+" 轮",Theme.T_OVERLINE);
+        TextView round=Theme.tnum(ui.type("第 "+(stage+1)+" 轮",Theme.T_OVERLINE));
         top.addView(round,WordUi.weight());
         top.addView(ui.chip(dueLabel(due),overdue?Theme.DANGER_SOFT:Theme.PRIMARY_SOFT,overdue?Theme.DANGER:Theme.PRIMARY));
         card.addView(top,WordUi.lp());
@@ -778,13 +778,12 @@ public class MainActivity extends ScreenActivity {
         String meta;
         if(hasWords)meta=wordCount(task)+" 个单词 · 掌握 "+String.format(Locale.CHINA,"%.1f",Mastery.average(task.optJSONArray("words")))+"/5";
         else meta=task.optString("description").isEmpty()?"无单词任务 · 完成后进入下一轮":task.optString("description");
-        TextView metaLine=ui.type(meta,Theme.T_CALLOUT);
+        TextView metaLine=Theme.tnum(ui.type(meta,Theme.T_CALLOUT));
         metaLine.setMaxLines(2);
         metaLine.setEllipsize(TextUtils.TruncateAt.END);
         card.addView(metaLine,margins(-1,-2,0,Theme.SPACE_4,0,0));
 
-        StageDots dots=new StageDots(this,total,Math.min(stage,total),overdue);
-        card.addView(dots,margins(-2,-2,0,Theme.SPACE_16,0,0));
+        card.addView(ui.stageProgress(total,Math.min(stage,total),overdue),margins(-1,-2,0,Theme.SPACE_16,0,0));
 
         Button primary=ui.primaryButton(hasWords?"开始复习":"完成复习",v->{if(hasWords)openReview(id,false);else confirmComplete(id);});
         card.addView(primary,margins(-1,-2,0,Theme.SPACE_20,0,0));
@@ -1288,7 +1287,7 @@ public class MainActivity extends ScreenActivity {
         card.addView(grid,margins(-1,-2,0,Theme.SPACE_20,0,0));
 
         LinearLayout foot=ui.row();
-        TextView caption=ui.type("完成 "+recentRounds+" 轮 · 活跃 "+recentDays+" 天 · 最近 12 周",Theme.T_CAPTION);
+        TextView caption=Theme.tnum(ui.type("完成 "+recentRounds+" 轮 · 活跃 "+recentDays+" 天 · 最近 12 周",Theme.T_CAPTION));
         foot.addView(caption,WordUi.weight());
         foot.addView(ui.type("少",Theme.T_CAPTION),margins(-2,-2,Theme.SPACE_8,0,Theme.SPACE_4,0));
         for(int n:new int[]{0,1,2,4}){
@@ -2182,7 +2181,7 @@ public class MainActivity extends ScreenActivity {
             Sheet sheet=new Sheet(this).title(task.optString("title")).message(wordCount(task)+" 个单词 · "+progress);
             LinearLayout dots=ui.col();
             dots.setPadding(0,dp(Theme.SPACE_4),0,dp(Theme.SPACE_8));
-            dots.addView(new StageDots(this,total,Math.min(stage,total),overdue),new LinearLayout.LayoutParams(-2,-2));
+            dots.addView(ui.stageProgress(total,Math.min(stage,total),overdue),new LinearLayout.LayoutParams(-1,-2));
             sheet.content(dots);
             sheet.item(R.drawable.ic_book_open,"计划复习",()->openReview(id,false));
             sheet.item(R.drawable.ic_repeat,"任意复习（不计轮次）",()->openReview(id,true));
@@ -2202,7 +2201,7 @@ public class MainActivity extends ScreenActivity {
         Sheet sheet=new Sheet(this).title(task.optString("title"));
         if(!task.optString("description").isEmpty())sheet.message(task.optString("description"));
         LinearLayout body=ui.col();
-        body.addView(new StageDots(this,total,Math.min(stage,total),overdue),new LinearLayout.LayoutParams(-2,-2));
+        body.addView(ui.stageProgress(total,Math.min(stage,total),overdue),new LinearLayout.LayoutParams(-1,-2));
         infoRow(body,"进度",progress);
         infoRow(body,"创建时间",date(task.optLong("created")));
         infoRow(body,"提醒时段",task.optString("windows").isEmpty()?"全天":task.optString("windows"));

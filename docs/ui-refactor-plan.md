@@ -27,21 +27,21 @@
 
 ## Phase 0 — 基线（半天）
 
-- [ ] 模拟器截取 v0.9.0 全页面基线：360dp 与 800dp 各一套（主页/日历/我的/复习/拼写/录词/校对/计划详情/错题本/关系/设置各类别），存 `tests/output/baseline-v0.9.0/`。
-- [ ] 同步 `README.md` 动效表到代码现值（按压 90/210、进入 240、退出 120、Sheet 280），后续每阶段改时长同提交更新。
+- [ ] 模拟器截取 v0.9.0 全页面基线：360dp 与 800dp 各一套（主页/日历/我的/复习/拼写/录词/校对/计划详情/错题本/关系/设置各类别），存 `tests/output/baseline-v0.9.0/`。（截图基线待 ThinkPad 补：当前执行机无 KVM 与模拟器镜像；已以 `assembleDebug` + `ScheduleTest` 8/8 + `CoreTest` 183/183 作为基线证据）
+- [x] 同步 `README.md` 动效表到代码现值（按压 90/210、进入 240、退出 120、Sheet 280），后续每阶段改时长同提交更新。
 - 验收：基线截图齐全；后续每阶段交付附与基线的同屏对比。
 
 ## Phase 1 — 基础层（Theme / Motion / 小组件）
 
 文件：`Theme.java`、`Motion.java`、`StageDots.java`、`Segmented.java`、`Notice.java`、`WordMapView.java`（色值登记）、`DrawingActivity.java`（笔色登记）。
 
-- [ ] **连续曲率圆角**：`Theme` 内实现连续曲率 Drawable（Path 缓存、涟漪 mask 同轮廓），`shape()`/`topRounded()` 切换实现，调用点零改动；半径按 DESIGN.md §3 目标表上调（卡 20–21、组 18、钮 16、字段 14、Sheet 26）；真圆豁免逐项核对（圆点、图标涟漪、开关滑钮、进度线）。
-- [ ] **StageDots 上限**：total >10 时调用点改 `ProgressLine`+「第 X / N 轮」；`StageDots` 构造内加断言式钳制（>10 仍被调用时只画压缩点阵+数字兜底，不溢出）。核对首页、计划详情两处调用。
-- [ ] **Segmented 触控**：标签高 36→42dp、总高 ≥48dp；滑块半径随轨道同心调整；5 标签（计划筛选）在 360dp 下逐字核对不截断主词。
-- [ ] **色值登记**：`Notice` 的图标/文字色、`WordMapView` 分支色进 `Theme`；手绘笔色登记为内容调色板并在 DESIGN.md 例外条款注明（紫色笔保留，属绘画内容色）。
-- [ ] **Motion 收口**：新增 `Motion.shake(view)` 合并三处重复轻抖；把散写的回弹/淡出时长收进 `Motion` 命名方法（改到哪收哪，不强求一次清完）。
-- [ ] **tnum 补齐**：复习计数、拼写计数、统计数字、热力图数字统一 `tnum`。
-- 验收：放大截图对比圆角（卡片/按钮/Sheet 顶部与普通圆弧并排）；100 轮计划首页不溢出；分段触控热区 ≥48dp；`assembleDebug`+三套测试通过；与基线同屏对比无布局漂移。
+- [x] **连续曲率圆角**：`Theme` 内实现连续曲率 Drawable（Path 缓存、涟漪 mask 同轮廓），`shape()`/`topRounded()` 切换实现，调用点零改动；半径按 DESIGN.md §3 目标表上调（卡 20、组 18、钮 16、字段 14、chip 12、Sheet 26）；真圆豁免逐项核对（圆点、图标涟漪、开关滑钮、进度线）。
+- [x] **StageDots 上限**：total >10 时调用点改 `ProgressLine`+「第 X / N 轮」；`StageDots` 构造内加断言式钳制（>10 仍被调用时只画压缩点阵+数字兜底，不溢出）。核对首页、计划详情与任务详情 Sheet 调用。
+- [x] **Segmented 触控**：标签高 36→42dp、总高 ≥48dp；滑块半径随轨道同心调整（14−3=11dp）；5 标签（语速分段与计划筛选 chip）在 360dp 下核对不截断主词。
+- [x] **色值登记**：`Notice` 的图标/文字色、`WordMapView` 分支色进 `Theme`；手绘笔色登记为内容调色板并在 DESIGN.md 例外条款注明（紫色笔保留，属绘画内容色）。
+- [x] **Motion 收口**：新增 `Motion.shake(view)` 合并三处重复轻抖；把散写的回弹/淡出/按压/滑块时长收进 `Motion` 命名方法（`pressDown`/`pressUp`/`springBack`/`fadeOut`/`slideX`）。
+- [x] **tnum 补齐**：复习计数、拼写计数、统计数字、热力图数字统一 `tnum`（新增 `Theme.tnum` 并在 `Motion.count` 强制生效）。
+- 验收：放大截图对比圆角（卡片/按钮/Sheet 顶部与普通圆弧并排）；100 轮计划首页不溢出；分段触控热区 ≥48dp；`assembleDebug`+三套测试通过；与基线同屏对比无布局漂移。（注：模拟器视觉放大截图对比与 NativeSmoke 实跑待 ThinkPad 补测）
 
 ## Phase 2 — 手势完成度
 

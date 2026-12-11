@@ -85,7 +85,7 @@ public final class PlanDetailActivity extends ScreenActivity {
         LinearLayout topRow=ui.row();
         topRow.addView(ui.chip(st,"进行中".equals(st)?Theme.PRIMARY_SOFT:"未开始".equals(st)?Theme.WARN_SOFT:Theme.SUNK,
             "进行中".equals(st)?Theme.PRIMARY:"未开始".equals(st)?Theme.WARN:Theme.INK_2));
-        TextView created=ui.type("创建于 "+date(task.optLong("created")),Theme.T_CAPTION);
+        TextView created=Theme.tnum(ui.type("创建于 "+date(task.optLong("created")),Theme.T_CAPTION));
         LinearLayout.LayoutParams crLp=new LinearLayout.LayoutParams(-2,-2);
         crLp.leftMargin=dp(Theme.SPACE_8);
         topRow.addView(created,crLp);
@@ -97,19 +97,21 @@ public final class PlanDetailActivity extends ScreenActivity {
             hero.addView(ui.type(task.optString("description"),Theme.T_CALLOUT),ui.lpMargin(Theme.SPACE_4,0));
         }
 
-        hero.addView(new StageDots(this,Math.max(1,total),stage,overdue),ui.lpMargin(Theme.SPACE_16,0));
+        if(total<=StageDots.MAX_DOTS){
+            hero.addView(new StageDots(this,Math.max(1,total),stage,overdue),ui.lpMargin(Theme.SPACE_16,0));
+        }
 
-        TextView stats=ui.type("第 "+stage+" / "+total+" 轮 · "+wordCount+" 个单词 · 平均掌握 "+String.format(Locale.CHINA,"%.1f",Mastery.average(words))+"/5",Theme.T_CALLOUT);
-        stats.setFontFeatureSettings("tnum");
-        hero.addView(stats,ui.lpMargin(Theme.SPACE_12,Theme.SPACE_8));
+        TextView stats=Theme.tnum(ui.type("第 "+stage+" / "+total+" 轮 · "+wordCount+" 个单词 · 平均掌握 "+String.format(Locale.CHINA,"%.1f",Mastery.average(words))+"/5",Theme.T_CALLOUT));
+        hero.addView(stats,ui.lpMargin(total<=StageDots.MAX_DOTS?Theme.SPACE_12:Theme.SPACE_16,Theme.SPACE_8));
 
         ProgressLine line=new ProgressLine(this);
+        if(overdue)line.color(Theme.DANGER);
         line.set(ratio,false);
         hero.addView(line,WordUi.lp());
 
         String metaLine="提醒时段："+(task.optString("windows").isEmpty()?"全天":task.optString("windows"));
         if(!task.optBoolean("done")&&task.optLong("due")>0)metaLine+=" · 下次复习 "+date(task.optLong("due"));
-        hero.addView(ui.type(metaLine,Theme.T_CAPTION),ui.lpMargin(Theme.SPACE_12,0));
+        hero.addView(Theme.tnum(ui.type(metaLine,Theme.T_CAPTION)),ui.lpMargin(Theme.SPACE_12,0));
         body.addView(hero,WordUi.lp());
 
         // Primary study actions.

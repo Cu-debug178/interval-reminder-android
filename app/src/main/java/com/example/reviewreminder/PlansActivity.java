@@ -2,7 +2,6 @@ package com.example.reviewreminder;
 
 import android.content.Intent;
 import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextUtils;
@@ -120,7 +119,7 @@ public final class PlansActivity extends ScreenActivity {
         LinearLayout chipRow=ui.row();
         for(int i=0;i<FILTER_LABELS.length;i++){
             final int idx=i;
-            TextView chip=ui.chip(FILTER_LABELS[i],Theme.SUNK,Theme.INK_2);
+            TextView chip=Theme.tnum(ui.chip(FILTER_LABELS[i],Theme.SUNK,Theme.INK_2));
             chip.setPadding(dp(14),dp(7),dp(14),dp(7));
             chip.setClickable(true);
             chip.setFocusable(true);
@@ -166,7 +165,7 @@ public final class PlansActivity extends ScreenActivity {
             if(chip==null)continue;
             boolean on=filter==i;
             chip.setText(FILTER_LABELS[i]+(counts[i]>0?" "+counts[i]:""));
-            chip.setBackground(Theme.shape(this,on?Theme.PRIMARY:Theme.SUNK,12));
+            chip.setBackground(Theme.shape(this,on?Theme.PRIMARY:Theme.SUNK,Theme.RADIUS_CHIP));
             chip.setTextColor(on?Color.WHITE:Theme.INK_2);
             Theme.applyRipple(chip,chip.getBackground(),on?Theme.RIPPLE_DARK:Theme.RIPPLE_LIGHT);
         }

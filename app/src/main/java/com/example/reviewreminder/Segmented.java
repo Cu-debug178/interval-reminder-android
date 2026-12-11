@@ -11,9 +11,13 @@ import android.widget.TextView;
 /**
  * Segmented control: a sunk track with a white thumb that glides to the selected option.
  * Each option is a clickable TextView, so labels remain findable and accessible.
+ * Total height is 48dp (42dp label row + 3dp top/bottom track padding) to meet the ≥48dp touch standard.
  */
 final class Segmented extends FrameLayout {
     interface OnPick { void pick(int index); }
+    private static final int TRACK_PAD_DP=3;
+    private static final int LABEL_HEIGHT_DP=42;
+
     private final View thumb;
     private final LinearLayout labels;
     private final TextView[] items;
@@ -22,19 +26,23 @@ final class Segmented extends FrameLayout {
 
     Segmented(Context c,String[] options,int initial){
         super(c);
-        int pad=Theme.dp(c,3);
+        int pad=Theme.dp(c,TRACK_PAD_DP);
         setPadding(pad,pad,pad,pad);
+        setMinimumHeight(Theme.dp(c,Theme.TOUCH));
         setBackground(Theme.shape(c,Theme.SUNK,Theme.RADIUS_FIELD));
-        thumb=new View(c);thumb.setBackground(Theme.shape(c,Theme.SURFACE,Theme.RADIUS_FIELD-3));thumb.setElevation(Theme.dp(c,1));
+        // Concentric inner corner radius: outer RADIUS_FIELD (14dp) − track padding (3dp) = 11dp.
+        thumb=new View(c);thumb.setBackground(Theme.shape(c,Theme.SURFACE,Theme.RADIUS_FIELD-TRACK_PAD_DP));thumb.setElevation(Theme.dp(c,1));
         addView(thumb,new FrameLayout.LayoutParams(0,-1));
         labels=new LinearLayout(c);labels.setOrientation(LinearLayout.HORIZONTAL);
-        addView(labels,new FrameLayout.LayoutParams(-1,Theme.dp(c,36)));
+        addView(labels,new FrameLayout.LayoutParams(-1,Theme.dp(c,LABEL_HEIGHT_DP)));
         labels.setElevation(Theme.dp(c,2)); // labels must draw above the elevated thumb
         items=new TextView[options.length];
         selected=Math.max(0,Math.min(options.length-1,initial));
+        int sidePad=Theme.dp(c,options.length>=5?4:6);
         for(int i=0;i<options.length;i++){
             final int index=i;TextView t=new TextView(c);t.setText(options[i]);t.setGravity(Gravity.CENTER);t.setTextSize(Theme.CALLOUT_SIZE);t.setMaxLines(1);
-            t.setEllipsize(android.text.TextUtils.TruncateAt.END);t.setPadding(Theme.dp(c,6),0,Theme.dp(c,6),0);
+            Theme.tnum(t);
+            t.setEllipsize(android.text.TextUtils.TruncateAt.END);t.setPadding(sidePad,0,sidePad,0);
             t.setClickable(true);t.setFocusable(true);t.setOnTouchListener((view,event)->{
                 int action=event.getActionMasked();
                 if(action==MotionEvent.ACTION_DOWN){if(index!=selected)Feedback.press(view);}
@@ -56,8 +64,7 @@ final class Segmented extends FrameLayout {
         selected=Math.max(0,Math.min(items.length-1,index));paint();
         int w=labels.getWidth()/items.length;
         if(w==0)return;
-        if(animate&&Motion.enabled(getContext()))thumb.animate().translationX(w*selected).setDuration(Theme.ENTER_MS).setInterpolator(Motion.EASE).start();
-        else thumb.setTranslationX(w*selected);
+        Motion.slideX(thumb,w*selected,animate);
     }
 
     private void paint(){

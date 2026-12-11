@@ -1,5 +1,6 @@
 package com.example.reviewreminder;
 
+import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.app.Activity;
 import android.content.Context;
@@ -12,6 +13,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.animation.PathInterpolator;
+import java.util.WeakHashMap;
 
 /**
  * Restrained motion vocabulary. Everything is short (≤280 ms), eased with the standard
@@ -23,6 +25,8 @@ final class Motion {
     static final PathInterpolator EASE=new PathInterpolator(.2f,0,0,1);
     static final PathInterpolator EASE_OUT=new PathInterpolator(.05f,.7f,.1f,1);
     static final PathInterpolator EASE_IN=new PathInterpolator(.3f,0,.8f,.15f);
+    /** Active shake animators keyed weakly by View so rapid retries cancel cleanly without drifting. */
+    private static final WeakHashMap<View,ObjectAnimator> shakes=new WeakHashMap<>();
 
     static boolean enabled(Context c){return Store.prefs(c).getBoolean("motion",true)&&Settings.Global.getFloat(c.getContentResolver(),Settings.Global.ANIMATOR_DURATION_SCALE,1f)>0;}
 
@@ -62,6 +66,19 @@ final class Motion {
 
     // ViewPropertyAnimator keeps the last start delay (enter()/stagger() set one), so every later
     // animate() chain below resets it to stay immediate.
+    /** Immediate press-down squeeze (90ms) — starts on ACTION_DOWN. */
+    static void pressDown(View v,float scale){
+        if(v.isEnabled()&&enabled(v.getContext()))
+            v.animate().scaleX(scale).scaleY(scale).setStartDelay(0).setDuration(Theme.PRESS_DOWN_MS).setInterpolator(EASE).start();
+    }
+
+    /** Release bounce back to 1.0 (210ms EASE_OUT), immediate when reduced motion is active. */
+    static void pressUp(View v){
+        if(enabled(v.getContext()))
+            v.animate().scaleX(1).scaleY(1).setStartDelay(0).setDuration(Theme.PRESS_MS+60).setInterpolator(EASE_OUT).start();
+        else{v.animate().cancel();v.setScaleX(1);v.setScaleY(1);}
+    }
+
     /** Pressed state: ripple, a gentle 3% squeeze, and a haptic tick on finger down. */
     static void press(View v){press(v,.97f);}
     static void press(View v,float scale){
@@ -70,14 +87,52 @@ final class Motion {
             int action=event.getActionMasked();
             if(action==MotionEvent.ACTION_DOWN){
                 Feedback.press(view);
-                if(view.isEnabled()&&enabled(view.getContext()))
-                    view.animate().scaleX(scale).scaleY(scale).setStartDelay(0).setDuration(90).setInterpolator(EASE).start();
+                pressDown(view,scale);
             }else if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
                 Feedback.releasePress(view);
-                view.animate().scaleX(1).scaleY(1).setStartDelay(0).setDuration(enabled(view.getContext())?Theme.PRESS_MS+60:0).setInterpolator(EASE_OUT).start();
+                pressUp(view);
             }
             return false;
         });
+    }
+
+    /** Returns a dragged view smoothly to rest (translationY=0, scale=1). */
+    static void springBack(View v){
+        if(v==null)return;
+        v.animate().cancel();
+        if(!enabled(v.getContext())){v.setTranslationY(0);v.setScaleX(1);v.setScaleY(1);return;}
+        v.animate().translationY(0).scaleX(1).scaleY(1).setStartDelay(0).setDuration(Theme.SPRING_BACK_MS).setInterpolator(EASE_OUT).withEndAction(null).start();
+    }
+
+    /** Short asymmetric fade-out with optional vertical drift (e.g. Notice dismiss, swipe cue). */
+    static void fadeOut(View v,float offsetYDp,int durationMs,Runnable end){
+        if(v==null)return;
+        v.animate().cancel();
+        if(!enabled(v.getContext())){v.setAlpha(0);if(end!=null)end.run();return;}
+        float dy=offsetYDp==0f?0f:Theme.dp(v.getContext(),offsetYDp);
+        v.animate().alpha(0f).translationY(dy).setStartDelay(0).setDuration(durationMs).setInterpolator(EASE_IN).withEndAction(end).start();
+    }
+
+    /** Slides a thumb or indicator horizontally to targetX; jumps immediately under reduced motion. */
+    static void slideX(View v,float targetX,boolean animate){
+        if(v==null)return;
+        if(animate&&enabled(v.getContext()))
+            v.animate().translationX(targetX).setStartDelay(0).setDuration(Theme.ENTER_MS).setInterpolator(EASE).withEndAction(null).start();
+        else{v.animate().cancel();v.setTranslationX(targetX);}
+    }
+
+    /** Gentle horizontal error shake (260ms) used for inline field validation failures. */
+    static void shake(View v){
+        if(v==null||!enabled(v.getContext()))return;
+        ObjectAnimator prev=shakes.remove(v);
+        if(prev!=null)prev.cancel();
+        v.setTranslationX(0f);
+        float d=v.getResources().getDisplayMetrics().density;
+        ObjectAnimator anim=ObjectAnimator.ofFloat(v,View.TRANSLATION_X,0f,-6f*d,5f*d,-3f*d,0f);
+        anim.setDuration(Theme.SHAKE_MS);
+        anim.setInterpolator(EASE);
+        shakes.put(v,anim);
+        anim.start();
     }
 
     /** Animated bounds/fade for in-place layout changes (expand, collapse, insert, remove). */
@@ -86,8 +141,9 @@ final class Motion {
     /** Rotates a chevron to show expanded/collapsed state. */
     static void rotate(View v,float degrees){if(enabled(v.getContext()))v.animate().rotation(degrees).setStartDelay(0).setDuration(Theme.ENTER_MS).setInterpolator(EASE).start();else v.setRotation(degrees);}
 
-    /** Counts a number up for statistics; respects reduced motion. */
+    /** Counts a number up for statistics; enforces tabular figures and respects reduced motion. */
     static void count(android.widget.TextView t,int to,String suffix){
+        Theme.tnum(t);
         if(!enabled(t.getContext())||to<=0){t.setText(to+suffix);return;}
         ValueAnimator a=ValueAnimator.ofInt(0,to);a.setDuration(Math.min(700,260+to*12));a.setInterpolator(EASE_OUT);a.addUpdateListener(x->t.setText(x.getAnimatedValue()+suffix));a.start();
     }

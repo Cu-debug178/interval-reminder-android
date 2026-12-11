@@ -324,7 +324,7 @@ public final class ImportActivity extends ScreenActivity {
         FrameLayout remove=new FrameLayout(this);
         remove.setContentDescription("移除这张照片");
         View disc=new View(this);
-        disc.setBackground(Theme.oval(0xB31B2220));
+        disc.setBackground(Theme.oval(Theme.BADGE_SCRIM));
         FrameLayout.LayoutParams discLp=new FrameLayout.LayoutParams(ui.dp(22),ui.dp(22),Gravity.TOP|Gravity.END);
         discLp.topMargin=ui.dp(6);
         discLp.rightMargin=ui.dp(6);

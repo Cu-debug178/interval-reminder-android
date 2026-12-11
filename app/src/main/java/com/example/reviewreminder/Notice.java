@@ -35,11 +35,11 @@ final class Notice {
         View old=host.findViewWithTag(TAG);if(old!=null){old.animate().cancel();host.removeView(old);}
         LinearLayout pill=new LinearLayout(a);pill.setTag(TAG);pill.setOrientation(LinearLayout.HORIZONTAL);pill.setGravity(Gravity.CENTER_VERTICAL);
         int p=Theme.dp(a,16);pill.setPadding(p,Theme.dp(a,12),Theme.dp(a,18),Theme.dp(a,12));
-        pill.setBackground(Theme.shape(a,0xF21B2220,14));pill.setElevation(Theme.dp(a,6));
+        pill.setBackground(Theme.shape(a,Theme.NOTICE_BG,Theme.RADIUS_BUTTON));pill.setElevation(Theme.dp(a,6));
         ImageView icon=new ImageView(a);icon.setImageResource(error?R.drawable.ic_circle_alert:R.drawable.ic_circle_check);
-        icon.setImageTintList(ColorStateList.valueOf(error?0xFFF2A28F:0xFF9FD3BF));
+        icon.setImageTintList(ColorStateList.valueOf(error?Theme.NOTICE_ERR_ICON:Theme.NOTICE_OK_ICON));
         LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(Theme.dp(a,18),Theme.dp(a,18));ip.rightMargin=Theme.dp(a,10);pill.addView(icon,ip);
-        TextView t=new TextView(a);t.setText(message);t.setTextColor(0xFFF6F5F1);t.setTextSize(14);t.setTypeface(Theme.REGULAR);t.setLineSpacing(0,1.2f);t.setMaxLines(4);
+        TextView t=new TextView(a);t.setText(message);t.setTextColor(Theme.NOTICE_FG);t.setTextSize(Theme.CALLOUT_SIZE);t.setTypeface(Theme.REGULAR);t.setLineSpacing(0,1.2f);t.setMaxLines(4);
         pill.addView(t,new LinearLayout.LayoutParams(-2,-2));
         pill.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         FrameLayout.LayoutParams lp=new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.WRAP_CONTENT,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
@@ -54,7 +54,6 @@ final class Notice {
 
     private static void dismiss(FrameLayout host,View pill){
         if(pill.getParent()!=host)return;
-        if(!Motion.enabled(pill.getContext())){host.removeView(pill);return;}
-        pill.animate().alpha(0).translationY(Theme.dp(pill.getContext(),8)).setDuration(Theme.LEAVE_MS+60).setInterpolator(Motion.EASE_IN).withEndAction(()->host.removeView(pill)).start();
+        Motion.fadeOut(pill,8,Theme.LEAVE_MS+60,()->host.removeView(pill));
     }
 }

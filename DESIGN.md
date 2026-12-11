@@ -29,10 +29,12 @@
 | `PRIMARY_SOFT` / `PRIMARY_TINT` | `#E4EEE9` / `#6E9C8F` | tonal 填充、选中底 / 热力图中间色 |
 | `DANGER` terracotta | `#B0503A`（soft `#F6E8E3`） | 删除、已逾期、忘记 |
 | `WARN` | `#8A5F17`（soft `#F7EEDB`） | 权限缺失等需处理状态 |
-| `SCRIM` | `#66141A18` | Sheet 遮罩（32% 墨色） |
+| `SCRIM` / `BADGE_SCRIM` | `#66141A18` / `#B31B2220` | Sheet 遮罩（32% 墨色） / 照片缩略图移除圆底 |
+| `NOTICE_BG` / `NOTICE_FG` | `#F21B2220` / `#F6F5F1` | Notice 暗墨胶囊底与纸色文字 |
+| `NOTICE_OK_ICON` / `NOTICE_ERR_ICON` | `#9FD3BF` / `#F2A28F` | Notice 成功与错误图标色 |
 
 - **对比度**：`INK`/`INK_2` 对 `BG`、`SURFACE` 满足正文可读；`INK_3` 只用于非关键辅助信息（占位、脚注、未选中图标），禁止用 `INK_3` 承载必须读到的内容。
-- **分类色例外**：思维导图分支色、手绘笔色等数据可视化调色板是内容色而非界面强调色，但也必须登记在 `Theme`（如 `BRANCH_INK/BRANCH_SOFT`），禁止散落在 View 里。
+- **分类色例外**：思维导图分支色、手绘笔色等数据可视化与绘画内容调色板是内容色而非界面强调色，已统一登记在 `Theme`（`BRANCH_INK`/`BRANCH_SOFT`/`MAP_SHADOW` 与 `DRAW_PALETTE`/`DRAW_PURPLE`），禁止散落在 View 里。其中手绘紫色笔（`DRAW_PURPLE = #7A5DA8`）作为绘画内容色保留，不作 UI 强调色。
 - **字号（sp）**：Display 30 · Title 24 · Headline 17 · Body 15 · Callout 14 · Caption 12。走 `Theme.style(tv, T_*)` 或 `ui.type(...)`，禁止页面里裸 `setTextSize` 发明新档位（Sheet 标题 19sp 为已登记例外）。大标题字距 −0.01em、行高 1.08–1.15；正文行高 1.25。
 - **间距（dp）**：4 的倍数；页面左右 20（`PAGE_PAD`）；分组间距 24；行内 12–16；行高 ≥56；触控目标 ≥48。
 - **等宽数字**：计数器、轮次、日期、统计、热力图数字设置 `setFontFeatureSettings("tnum")`，动画计数时不抖宽。
@@ -47,19 +49,19 @@
 - 平滑度取向：近似 iOS 图标形状（Figma 社区经验约 60% 平滑度）；以模拟器放大截图与普通圆弧并排对比验收，不以公式自证。
 - 性能：轮廓 Path 在 `onBoundsChange` 时生成并缓存，绘制期不分配对象；低端设备与普通圆弧同为一次填充绘制，无额外逐帧开销。
 
-### 半径取值（连续曲率同数值更「方」，整体上调一档）
+### 半径取值（连续曲率同数值更「方」，已整体上调一档）
 
-| 表面 | 现行（圆弧） | 连续曲率目标 |
+| 表面 | 旧圆弧值 | 连续曲率现行（`Theme.java`） |
 |---|---|---|
-| 卡片 `RADIUS_CARD` | 18 | 20–21 |
+| 卡片 `RADIUS_CARD` | 18 | 20 |
 | 分组 `RADIUS_GROUP` | 16 | 18 |
 | 按钮 `RADIUS_BUTTON` | 14 | 16 |
 | 输入框/分段轨道 `RADIUS_FIELD` | 12 | 14 |
-| chip `RADIUS_CHIP` | 10 | 11–12 |
+| chip `RADIUS_CHIP` | 10 | 12 |
 | Sheet 顶部 `RADIUS_SHEET` | 24 | 26（仅上方两角） |
 | 胶囊（Notice、标签栏选中丸） | 高度一半 | 保持胶囊语义，轮廓连续 |
 
-- **同心嵌套**：内半径 ≈ 外半径 − 内边距。已达标的例子：`Segmented` 轨道 12 − padding 3 = 滑块 9（改轨道半径时滑块同步）；标签栏选中丸与栏内边距同理；卡片内输入框按此公式取。
+- **同心嵌套**：内半径 ≈ 外半径 − 内边距。已达标的例子：`Segmented` 轨道 14 − padding 3 = 滑块 11；标签栏选中丸与栏内边距同理；卡片内输入框按此公式取。
 - **豁免（保持正圆）**：`StageDots` 圆点与圆环、圆形图标按钮的无边界涟漪、开关滑钮、`ProgressLine` 端头、热力图方格（方形不圆角）。超椭圆会把真圆压成团块。
 - ≤6dp 的小圆角（进度线、热力图微格）连续曲率不可见，保持现值。
 
@@ -102,7 +104,7 @@
 | `iconButton(...)` | 48dp 无边界圆形涟漪，必须有 contentDescription |
 | `banner(...)` | 需处理状态（权限未开等）：图标+一句话+可点动作，警告色软底 |
 | `empty(...)` | 空状态，见 §5 |
-| `segmented(...)` | 分段控件：轨道 `SUNK`、白滑块滑动（`Motion.EASE` 240ms）；**总高须 ≥48dp**（现行 42dp 待修，见重构计划）；选中切换有轻触感 |
+| `segmented(...)` | 分段控件：轨道 `SUNK`、白滑块滑动（`Motion.slideX` 240ms）；总高 48dp（标签 42dp + 上下 3dp 轨道内边距）；选中切换有轻触感 |
 | `field(...)` / `input(...)` | 白底发丝描边，聚焦松绿 1.5dp 描边；错误态陶红描边+内联错误文案 |
 | `toast` / `error` | 走 `Notice`，见 §5 |
 | `Sheet` | `title/message/content/item/choices/primary/secondary/danger/confirm/pick`；拖拽关闭见 §5 |
@@ -149,7 +151,7 @@
 | Sheet 滑入 | 280ms | `EASE_OUT` | 遮罩同步淡入 |
 | 词卡切换 | 退出 120 / 进入 240 | 方向随答题（记得向右、忘记向下） | 切换期间防重复点击 |
 | 进度线 | 360ms | `EASE` | 数值缓动 |
-| 错误轻抖 | 260ms | — | 字段错误时一次，`Motion` 统一提供（现行三处重复实现待合并） |
+| 错误轻抖 | 260ms | `EASE` | 字段错误时一次，`Motion.shake(view)` 统一提供 |
 
 硬规则：进入永不 ease-in；不从 scale 0 冒出（最小 0.95 起）；只动 translation/scale/alpha；高频操作（连续点卡复习、标签重 tap）不叠加装饰动画；「界面动态效果」关闭或系统动画时长为 0 时全部跳过且状态立即正确。细则与评审方法见交互 skill。
 

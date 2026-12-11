@@ -520,8 +520,7 @@ public final class ReviewActivity extends ScreenActivity {
                 tracker[0].addMovement(event);
                 card.removeCallbacks(longPress);
                 if(!changing)Feedback.press(view);
-                if(view.isEnabled()&&Motion.enabled(view.getContext()))
-                    view.animate().scaleX(.99f).scaleY(.99f).setStartDelay(0).setDuration(90).setInterpolator(Motion.EASE).start();
+                Motion.pressDown(view,.99f);
                 card.postDelayed(longPress,timeout);
                 return false;
             }
@@ -576,22 +575,15 @@ public final class ReviewActivity extends ScreenActivity {
                     boolean commit=action==MotionEvent.ACTION_UP&&!changing
                         &&(dy>=threshold||(dy>=flingDistance&&vy>=flingVelocity));
                     if(commit){
-                        if(forgetCue!=null)forgetCue.animate().alpha(0f).setDuration(100).start();
+                        Motion.fadeOut(forgetCue,0,100,null);
                         answer(false,session.answered(),view,true);
                     }else{
-                        if(Motion.enabled(view.getContext())){
-                            view.animate().translationY(0).scaleX(1).scaleY(1).setStartDelay(0).setDuration(200).setInterpolator(Motion.EASE_OUT).start();
-                            if(forgetCue!=null)forgetCue.animate().alpha(0f).translationY(0f).setDuration(160).withEndAction(this::resetForgetCue).start();
-                        }else{
-                            view.setTranslationY(0);view.setScaleX(1);view.setScaleY(1);
-                            resetForgetCue();
-                        }
+                        Motion.springBack(view);
+                        Motion.fadeOut(forgetCue,0,160,this::resetForgetCue);
                     }
                     return true;
                 }
-                if(Motion.enabled(view.getContext()))
-                    view.animate().scaleX(1).scaleY(1).setStartDelay(0).setDuration(Theme.PRESS_MS+60).setInterpolator(Motion.EASE_OUT).start();
-                else{view.setScaleX(1);view.setScaleY(1);}
+                Motion.pressUp(view);
                 if(held[0])view.setPressed(false);
                 return held[0];
             }
@@ -674,7 +666,7 @@ public final class ReviewActivity extends ScreenActivity {
         }catch(Exception e){
             ui.error("结果保存失败，尚未提交本题："+e.getMessage());
             if(swipeDown&&cardView!=null){
-                cardView.animate().translationY(0).scaleX(1).scaleY(1).setDuration(180).start();
+                Motion.springBack(cardView);
                 resetForgetCue();
             }
             return;

@@ -88,7 +88,7 @@ public final class WrongBookActivity extends ScreenActivity {
             for(int i=0;i<STATUS_FILTERS.length;i++){
                 final int idx=i;
                 boolean on=statusFilter==idx;
-                TextView chip=ui.chip(STATUS_FILTERS[i]+(counts[i]>0?" "+counts[i]:""),on?Theme.PRIMARY:Theme.SUNK,on?android.graphics.Color.WHITE:Theme.INK_2);
+                TextView chip=Theme.tnum(ui.chip(STATUS_FILTERS[i]+(counts[i]>0?" "+counts[i]:""),on?Theme.PRIMARY:Theme.SUNK,on?android.graphics.Color.WHITE:Theme.INK_2));
                 chip.setPadding(dp(12),dp(6),dp(12),dp(6));
                 chip.setClickable(true);chip.setFocusable(true);
                 Theme.applyRipple(chip,chip.getBackground(),on?Theme.RIPPLE_DARK:Theme.RIPPLE_LIGHT);
@@ -163,7 +163,7 @@ public final class WrongBookActivity extends ScreenActivity {
         LinearLayout copy=ui.col();
         LinearLayout figure=ui.row();
         figure.setGravity(Gravity.BOTTOM);
-        TextView number=ui.type(String.valueOf(count),Theme.T_DISPLAY);
+        TextView number=Theme.tnum(ui.type(String.valueOf(count),Theme.T_DISPLAY));
         number.setTextSize(34);
         number.setIncludeFontPadding(false);
         figure.addView(number);
@@ -171,7 +171,7 @@ public final class WrongBookActivity extends ScreenActivity {
         unit.setPadding(dp(Theme.SPACE_6),0,0,dp(3));
         figure.addView(unit);
         copy.addView(figure);
-        TextView caption=ui.type(pendingCount>0?pendingCount+" 个待掌握 · 连续独立拼对两次记为已掌握":"全部错词均已掌握",Theme.T_CAPTION);
+        TextView caption=Theme.tnum(ui.type(pendingCount>0?pendingCount+" 个待掌握 · 连续独立拼对两次记为已掌握":"全部错词均已掌握",Theme.T_CAPTION));
         caption.setPadding(0,dp(Theme.SPACE_6),0,0);
         copy.addView(caption);
         box.addView(copy,WordUi.weight());
@@ -234,7 +234,7 @@ public final class WrongBookActivity extends ScreenActivity {
 
         String rounds=roundsText(state);
         String status=WrongBook.status(state)+" · 连续独立正确 "+Math.min(2,state.optInt("streak",0))+"/2";
-        TextView record=ui.type(rounds.isEmpty()?task.optString("title")+" · "+status:task.optString("title")+" · "+status+" · "+rounds,Theme.T_CAPTION);
+        TextView record=Theme.tnum(ui.type(rounds.isEmpty()?task.optString("title")+" · "+status:task.optString("title")+" · "+status+" · "+rounds,Theme.T_CAPTION));
         record.setMaxLines(2);
         record.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams rp=WordUi.lp();
@@ -260,7 +260,7 @@ public final class WrongBookActivity extends ScreenActivity {
         side.setGravity(Gravity.END);
         int count=state.optInt("wrongCount",word.optInt("wrongCount"));
         boolean heavy=count>=3;
-        TextView chip=ui.chip("错误 "+count+" 次",heavy?Theme.DANGER_SOFT:Theme.SUNK,heavy?Theme.DANGER:Theme.INK_2);
+        TextView chip=Theme.tnum(ui.chip("错误 "+count+" 次",heavy?Theme.DANGER_SOFT:Theme.SUNK,heavy?Theme.DANGER:Theme.INK_2));
         side.addView(chip,new LinearLayout.LayoutParams(-2,-2));
         int level=Mastery.level(word);
         StageDots mastery=new StageDots(this,5,level,false).ringNext(false);

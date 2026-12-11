@@ -21,7 +21,7 @@ public final class DrawingActivity extends ScreenActivity {
         holder.addView(canvas,new FrameLayout.LayoutParams(-1,-1));root.addView(holder,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout tools=ui.col();tools.setPadding(ui.dp(Theme.PAGE_PAD),ui.dp(Theme.SPACE_8),ui.dp(Theme.PAGE_PAD),ui.dp(Theme.SPACE_16));
         TextView hint=ui.text("用手指在白色区域绘制；保存后仅在复习卡需要时显示。",12,Theme.MUTED);tools.addView(hint);ui.gap(tools,8);
-        LinearLayout colors=ui.row();int[] palette={Theme.INK,Theme.PRIMARY,Theme.DANGER,0xFF7A5DA8};String[] names={"黑色画笔","绿色画笔","陶红画笔","紫色画笔"};
+        LinearLayout colors=ui.row();int[] palette=Theme.DRAW_PALETTE;String[] names={"黑色画笔","绿色画笔","陶红画笔","紫色画笔"};
         for(int i=0;i<palette.length;i++){
             final int color=palette[i];final String name=names[i];
             Button swatch=new Button(this);swatch.setText("");swatch.setContentDescription(name);swatch.setBackground(Theme.shape(this,color,Theme.RADIUS_CHIP));swatch.setMinWidth(ui.dp(48));swatch.setMinHeight(ui.dp(48));

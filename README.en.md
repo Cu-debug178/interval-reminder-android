@@ -42,9 +42,10 @@ The UI uses native Android property animations, ripple feedback, and transitions
 | Interaction | Behavior |
 | --- | --- |
 | Buttons | Ripple feedback and a brief press scale: 90 ms down, 210 ms release |
-| Page entry and return | Short translation and fade, 260 ms (exits are shorter) |
+| Page & content entry / exit | Short translation and fade: 240 ms entry (ease-out), 120 ms exit (ease-in) |
 | Bottom navigation | 120 ms exit, 240 ms entry, sliding in tab order |
-| Card changes | Short horizontal exit followed by entry; repeated taps are guarded |
+| Bottom sheet | Slides up in 280 ms (ease-out) with synchronized scrim fade |
+| Card changes | 120 ms exit followed by 240 ms entry; repeated taps are guarded |
 | Reveal answer | Reveals in reserved layout space without moving the action buttons |
 | Expand/collapse and row changes | ChangeBounds and Fade transitions, 220 ms |
 

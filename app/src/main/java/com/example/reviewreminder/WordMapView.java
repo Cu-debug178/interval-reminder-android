@@ -34,9 +34,9 @@ import java.util.Set;
  * identically with hardware acceleration disabled.
  */
 final class WordMapView extends View {
-    /** Harmonious Paper & Ink branch palette: Pine, Slate Blue, Terracotta, Ochre, Plum. */
-    static final int[] BRANCH_INK ={0xFF1F5A4C,0xFF33648B,0xFFB0503A,0xFF8A5F17,0xFF6B4E71};
-    static final int[] BRANCH_SOFT={0xFFE4EEE9,0xFFE5EEF5,0xFFF6E8E3,0xFFF7EEDB,0xFFF0EBF2};
+    /** Harmonious Paper & Ink branch palette (single source of truth in Theme). */
+    static final int[] BRANCH_INK =Theme.BRANCH_INK;
+    static final int[] BRANCH_SOFT=Theme.BRANCH_SOFT;
 
     static final class Node {
         final String id;
@@ -468,7 +468,7 @@ final class WordMapView extends View {
 
         // Gentle warm paper shadow for depth 0 and 1.
         if(node.depth<=1||selected){
-            fillPaint.setColor(selected?Theme.alpha(ink,.14f):0x121B2220);
+            fillPaint.setColor(selected?Theme.alpha(ink,.14f):Theme.MAP_SHADOW);
             RectF shadow=new RectF(node.rect);
             shadow.offset(0,dp(selected?2.5f:1.8f));
             if(selected)shadow.inset(-dp(2.5f),-dp(2.5f));

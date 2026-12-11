@@ -191,7 +191,7 @@ public final class WordEditorActivity extends ScreenActivity {
         LinearLayout nav=ui.row();
         nav.setClipChildren(false);
 
-        TextView counter=ui.type((index+1)+" / "+words.length()+" 张",Theme.T_CALLOUT);
+        TextView counter=Theme.tnum(ui.type((index+1)+" / "+words.length()+" 张",Theme.T_CALLOUT));
         counter.setTypeface(Theme.MEDIUM);
         counter.setTextColor(Theme.INK);
         android.graphics.drawable.Drawable down=getDrawable(R.drawable.ic_chevron_down).mutate();

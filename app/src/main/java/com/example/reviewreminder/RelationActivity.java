@@ -280,8 +280,8 @@ public final class RelationActivity extends ScreenActivity {
             int cap=Math.min(5,members.length());
             for(int i=0;i<cap;i++){
                 String wordName=nameOf(catalog,members.optString(i));
-                int colorIdx=i%WordMapView.BRANCH_INK.length;
-                TextView c=ui.chip(wordName,WordMapView.BRANCH_SOFT[colorIdx],WordMapView.BRANCH_INK[colorIdx]);
+                int colorIdx=i%Theme.BRANCH_INK.length;
+                TextView c=ui.chip(wordName,Theme.BRANCH_SOFT[colorIdx],Theme.BRANCH_INK[colorIdx]);
                 c.setTypeface(Theme.SERIF);
                 LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-2,-2);
                 if(i>0)cp.leftMargin=ui.dp(6);
