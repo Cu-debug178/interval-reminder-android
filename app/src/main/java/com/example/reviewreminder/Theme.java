@@ -47,6 +47,8 @@ final class Theme {
     static final int WARN_SOFT=0xFFF7EEDB;
     static final int SCRIM=0x66141A18;
     static final int BADGE_SCRIM=0xB31B2220;  // dark disc behind thumbnail close icon
+    static final int SKELETON=0xFFECEAE4;     // static placeholder block for body lines
+    static final int SKELETON_STRONG=0xFFE2DFD8; // static placeholder block for headwords/chips
 
     // Dark ink Notice capsule colours.
     static final int NOTICE_BG=0xF21B2220;
@@ -73,7 +75,7 @@ final class Theme {
 
     // ── Shape (dp) ────────────────────────────────────────────────────────────
     // Stepped up one notch vs circular arcs because continuous-curvature corners read slightly squarer.
-    static final int RADIUS_CARD=20,RADIUS_GROUP=18,RADIUS_BUTTON=16,RADIUS_FIELD=14,RADIUS_CHIP=12,RADIUS_SHEET=26;
+    static final int RADIUS_CARD=20,RADIUS_GROUP=18,RADIUS_BUTTON=16,RADIUS_FIELD=14,RADIUS_CHIP=12,RADIUS_SHEET=26,RADIUS_SKELETON=6;
 
     // ── Size (dp) ─────────────────────────────────────────────────────────────
     static final int BUTTON_HEIGHT=52,BUTTON_SMALL=36,ROW_HEIGHT=56,TOP_BAR=56,ICON=22,ICON_SMALL=18,TOUCH=48;
@@ -89,6 +91,8 @@ final class Theme {
     static final int LEAVE_MS=120;
     static final int SHAKE_MS=260;
     static final int SHEET_MS=280;
+    /** Anti-flicker gate: fast requests finishing within 200ms never flash a skeleton placeholder. */
+    static final int SKELETON_DELAY_MS=200;
 
     private Theme(){}
 
@@ -145,6 +149,14 @@ final class Theme {
         StateListDrawable s=new StateListDrawable();
         s.addState(new int[]{android.R.attr.state_focused},shape(c,fill,RADIUS_FIELD,PRIMARY,1.5f));
         s.addState(new int[]{},shape(c,fill,RADIUS_FIELD,HAIRLINE,1));
+        return s;
+    }
+
+    /** Field background in inline-error state: terracotta border at rest and when focused. */
+    static Drawable fieldErrorBackground(Context c,int fill){
+        StateListDrawable s=new StateListDrawable();
+        s.addState(new int[]{android.R.attr.state_focused},shape(c,fill,RADIUS_FIELD,DANGER,1.5f));
+        s.addState(new int[]{},shape(c,fill,RADIUS_FIELD,DANGER,1.25f));
         return s;
     }
 

@@ -56,6 +56,8 @@ public final class ReviewActivity extends ScreenActivity {
     /** Pending card-advance transition during leave animations; cleared & run immediately if interrupted. */
     private Runnable pendingTransition;
     private java.util.concurrent.Future<?> pendingAi;
+    private int aiSummaryGen;
+    private final WordUi.DelayedShow aiSkeletonDelay=new WordUi.DelayedShow();
 
     // Session chrome (kept while cards change; rebuilt after the summary).
     private boolean sessionChrome;
@@ -147,6 +149,8 @@ public final class ReviewActivity extends ScreenActivity {
 
     @Override protected void onDestroy(){
         pendingTransition=null;
+        aiSummaryGen++;
+        aiSkeletonDelay.cancel();
         if(cardView!=null)cardView.animate().withEndAction(null).cancel();
         AiClient.cancel(pendingAi);
         if(speech!=null)speech.shutdown();
@@ -1125,33 +1129,30 @@ public final class ReviewActivity extends ScreenActivity {
             return;
         }
 
-        LinearLayout loading=ui.col();
-        loading.setGravity(Gravity.CENTER_HORIZONTAL);
-        loading.setPadding(0,ui.dp(Theme.SPACE_12),0,ui.dp(Theme.SPACE_8));
-        TextView status=ui.type("正在生成…",Theme.T_CALLOUT);
-        status.setGravity(Gravity.CENTER);
-        loading.addView(status,WordUi.lp());
-        ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
-        bar.setIndeterminate(true);
-        bar.setIndeterminateTintList(ColorStateList.valueOf(Theme.PRIMARY));
-        bar.setProgressBackgroundTintList(ColorStateList.valueOf(Theme.SUNK));
-        LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(ui.dp(140),ui.dp(4));
-        bp.topMargin=ui.dp(Theme.SPACE_12);
-        loading.addView(bar,bp);
-
         aiBusy=true;
+        final int gen=++aiSummaryGen;
         final java.util.concurrent.Future<?>[] req=new java.util.concurrent.Future<?>[1];
-        Sheet sheet=new Sheet(this).title("AI 本轮复盘").content(loading).secondary("关闭",null);
-        sheet.onDismiss(()->{
-            if(pendingAi==req[0]){AiClient.cancel(pendingAi);pendingAi=null;}
-            aiBusy=false;
+        final Sheet[] sheet={null};
+        // Delay 200ms before opening the static skeleton sheet so fast completions / immediate errors never flash.
+        aiSkeletonDelay.schedule(()->{
+            if(gen!=aiSummaryGen||!aiBusy||isFinishing()||isDestroyed())return;
+            WordUi.SkeletonView sk=ui.skeletonSheetContent("正在汇总本轮复习表现与薄弱词…",3,false);
+            Sheet s=new Sheet(this).title("AI 本轮复盘").content(sk.root).secondary("取消",null);
+            s.onDismiss(()->{
+                if(gen!=aiSummaryGen)return;
+                aiSummaryGen++;
+                if(pendingAi==req[0]){AiClient.cancel(pendingAi);pendingAi=null;}
+                aiBusy=false;
+            });
+            sheet[0]=s.show();
         });
-        sheet.show();
         try{
             req[0]=AiClient.chatJson(this,AiPrompts.systemReviewSummary(),AiPrompts.userReviewSummary(payload.toString()),new AiClient.Callback(){
                 @Override public void onResult(JSONObject json){
-                    if(pendingAi!=req[0]||!sheet.isShowing())return;
+                    if(gen!=aiSummaryGen||isFinishing()||isDestroyed())return;
+                    aiSkeletonDelay.cancel();
                     aiBusy=false;
+                    pendingAi=null;
                     String body=json.optString("summary","")+"\n\n下一步："+json.optString("next","");
                     JSONArray weakList=json.optJSONArray("weak");
                     if(weakList!=null&&weakList.length()>0){
@@ -1163,21 +1164,42 @@ public final class ReviewActivity extends ScreenActivity {
                         body=w+"\n\n"+body;
                     }
                     TextView text=ui.type(body.trim(),Theme.T_BODY);
-                    Motion.layout(sheet.body);
-                    sheet.clearContent().content(text);
+                    text.setTextIsSelectable(true);
+                    if(sheet[0]!=null&&sheet[0].isShowing()){
+                        sheet[0].onDismiss(null);
+                        Motion.layout(sheet[0].body);
+                        sheet[0].clearContent().content(text);
+                        if(sheet[0].secondaryButton()!=null)sheet[0].secondaryButton().setText("关闭");
+                    }else if(sheet[0]==null){
+                        new Sheet(ReviewActivity.this).title("AI 本轮复盘").content(text).secondary("关闭",null).show();
+                    }
                 }
                 @Override public void onError(String message){
-                    if(pendingAi!=req[0]||!sheet.isShowing())return;
+                    if(gen!=aiSummaryGen||isFinishing()||isDestroyed())return;
+                    aiSkeletonDelay.cancel();
                     aiBusy=false;
-                    TextView error=ui.type(message,Theme.T_CALLOUT);
-                    error.setTextColor(Theme.DANGER);
-                    Motion.layout(sheet.body);
-                    sheet.clearContent().content(error);
+                    pendingAi=null;
+                    String copy=message==null||message.isEmpty()?"AI 请求失败":message;
+                    if(sheet[0]!=null&&sheet[0].isShowing()){
+                        sheet[0].onDismiss(null);
+                        LinearLayout box=ui.col();
+                        TextView error=ui.type(copy,Theme.T_CALLOUT);
+                        error.setTextColor(Theme.DANGER);
+                        box.addView(error,WordUi.lp());
+                        box.addView(ui.tonalButton("重试",R.drawable.ic_rotate_cw,v->{sheet[0].dismiss();aiSummary();}),ui.lpMargin(Theme.SPACE_16,0));
+                        Motion.layout(sheet[0].body);
+                        sheet[0].clearContent().content(box);
+                        if(sheet[0].secondaryButton()!=null)sheet[0].secondaryButton().setText("关闭");
+                    }else{
+                        ui.error(copy);
+                    }
                 }
             });
             pendingAi=req[0];
         }catch(Exception e){
-            sheet.dismiss();
+            aiSkeletonDelay.cancel();
+            aiBusy=false;
+            if(sheet[0]!=null&&sheet[0].isShowing())sheet[0].dismiss();
             ui.error(e.getMessage());
         }
     }

@@ -47,8 +47,10 @@ final class AiClient {
         Context app=context.getApplicationContext();
         AtomicBoolean cancelled=new AtomicBoolean(false);
         return WORKER.submit(()->{
+            String apiKey="";
             try{
                 if(!AiSettings.ready(app))throw new IllegalStateException(AiSettings.notReadyMessage(app));
+                apiKey=AiSettings.apiKey(app);
                 Object userContent=user;
                 if(base64Images!=null&&base64Images.length>0){
                     String type=mime==null||mime.isEmpty()?"image/jpeg":mime;
@@ -66,12 +68,14 @@ final class AiClient {
                     .put("messages",new JSONArray()
                         .put(new JSONObject().put("role","system").put("content",system))
                         .put(new JSONObject().put("role","user").put("content",userContent)));
-                String raw=post(AiSettings.chatUrl(app),AiSettings.apiKey(app),body.toString());
-                if(cancelled.get())return;
+                if(cancelled.get()||Thread.currentThread().isInterrupted())return;
+                String raw=post(AiSettings.chatUrl(app),apiKey,body.toString());
+                if(cancelled.get()||Thread.currentThread().isInterrupted())return;
                 JSONObject parsed=extractJson(raw);
                 MAIN.post(()->{if(!cancelled.get())callback.onResult(parsed);});
             }catch(Exception e){
-                String message=e.getMessage()==null?"AI 请求失败":e.getMessage();
+                if(cancelled.get()||Thread.currentThread().isInterrupted())return;
+                String message=explainChatError(e,apiKey);
                 MAIN.post(()->{if(!cancelled.get())callback.onError(message);});
             }
         });
@@ -291,36 +295,47 @@ final class AiClient {
         static HttpResult fail(Exception error){return new HttpResult(0,"",error);}
     }
 
-    private static String post(String endpoint,String apiKey,String json)throws Exception{
-        HttpURLConnection conn=(HttpURLConnection)new URL(endpoint).openConnection();
-        conn.setConnectTimeout(25000);
-        conn.setReadTimeout(120000);
-        conn.setRequestMethod("POST");
-        conn.setDoOutput(true);
-        conn.setRequestProperty("Content-Type","application/json; charset=utf-8");
-        conn.setRequestProperty("Authorization","Bearer "+apiKey);
-        byte[] bytes=json.getBytes(StandardCharsets.UTF_8);
-        conn.setFixedLengthStreamingMode(bytes.length);
-        try(OutputStream out=conn.getOutputStream()){out.write(bytes);}
-        int code=conn.getResponseCode();
-        InputStream stream=code>=200&&code<300?conn.getInputStream():conn.getErrorStream();
-        String response=read(stream);
-        if(code<200||code>=300)throw new IOException(errorMessage(code,response));
-        JSONObject root=new JSONObject(response);
-        JSONArray choices=root.optJSONArray("choices");
-        if(choices==null||choices.length()==0)throw new IOException("模型没有返回内容");
-        String content=choices.getJSONObject(0).optJSONObject("message").optString("content","").trim();
-        if(content.isEmpty())throw new IOException("模型返回空内容");
-        return content;
+    /** Maps chat transport/config failures into actionable Chinese copy without exposing raw Java exceptions or keys. */
+    static String explainChatError(Exception e,String apiKey){
+        if(e instanceof IllegalStateException){
+            String m=e.getMessage();
+            return m==null||m.trim().isEmpty()?"AI 尚未配置完成":redact(m,apiKey);
+        }
+        if(e instanceof UnknownHostException||e instanceof SocketTimeoutException||e instanceof ConnectException
+                ||e instanceof SSLException||e instanceof java.net.MalformedURLException||e instanceof IllegalArgumentException){
+            return explainNetwork(e);
+        }
+        if(e instanceof java.net.SocketException||e instanceof EOFException)return "网络连接中断，请检查网络后重试";
+        if(e instanceof InterruptedIOException)return "连接超时";
+        String m=e.getMessage();
+        return m==null||m.trim().isEmpty()?"AI 请求失败":redact(m,apiKey);
     }
 
-    private static String errorMessage(int code,String body){
+    private static String post(String endpoint,String apiKey,String json)throws Exception{
+        HttpURLConnection conn=(HttpURLConnection)new URL(endpoint).openConnection();
         try{
-            JSONObject err=new JSONObject(body).optJSONObject("error");
-            if(err!=null){String msg=err.optString("message","").trim();if(!msg.isEmpty())return "AI 错误 "+code+"："+msg;}
-        }catch(Exception ignored){}
-        if(body!=null&&!body.trim().isEmpty()&&body.length()<240)return "AI 错误 "+code+"："+body.trim();
-        return "AI 错误 HTTP "+code;
+            conn.setConnectTimeout(25000);
+            conn.setReadTimeout(120000);
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Content-Type","application/json; charset=utf-8");
+            conn.setRequestProperty("Authorization","Bearer "+apiKey);
+            byte[] bytes=json.getBytes(StandardCharsets.UTF_8);
+            conn.setFixedLengthStreamingMode(bytes.length);
+            try(OutputStream out=conn.getOutputStream()){out.write(bytes);}
+            int code=conn.getResponseCode();
+            InputStream stream=code>=200&&code<300?conn.getInputStream():conn.getErrorStream();
+            String response=read(stream);
+            if(code<200||code>=300)throw new IOException(explainHttp(code,response,apiKey));
+            JSONObject root=new JSONObject(response);
+            JSONArray choices=root.optJSONArray("choices");
+            if(choices==null||choices.length()==0)throw new IOException("模型没有返回内容");
+            String content=choices.getJSONObject(0).optJSONObject("message").optString("content","").trim();
+            if(content.isEmpty())throw new IOException("模型返回空内容");
+            return content;
+        }finally{
+            conn.disconnect();
+        }
     }
 
     static JSONObject extractJson(String content)throws Exception{

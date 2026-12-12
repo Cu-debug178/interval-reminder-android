@@ -56,13 +56,13 @@
 
 ## Phase 3 — 等待与空状态
 
-文件：`ImportActivity.java`、`CreateActivity.java`、`ExampleActivity.java`、`TranslationActivity.java`、`WrongBookActivity.java`（AI 情景短文）、`RelationActivity.java`、`VoiceSettingsActivity.java`、AI 设置相关（`MainActivity` aiSettings）。
+文件：`ImportActivity.java`、`CreateActivity.java`、`ExampleActivity.java`、`TranslationActivity.java`、`WrongBookActivity.java`（AI 情景短文）、`RelationActivity.java`、`VoiceSettingsActivity.java`、AI 设置相关（`MainActivity` aiSettings）及共用层（`Theme.java`、`WordUi.java`、`AiClient.java`）、`PlanDetailActivity.java`、`PlansActivity.java`、`ReviewActivity.java`、`WordEditorActivity.java`。
 
-- [ ] **AI 骨架屏**：拍照识词/AI 整理/造句批改/翻译批改/情景短文的等待区改骨架词卡行（最终版式灰块，200ms 延迟出现，减动效静态）+ 阶段文案；保留取消/离开路径与已有「请留在此页面」提示语义。
-- [ ] **按钮加载态**：测试连接、保存 AI 配置、AI 生成类按钮统一禁用+进行中态，防重复提交；失败恢复并 Notice。
-- [ ] **空状态补下一步**：词汇关系为空→「新建主题图」；克隆音色为空→「导入音频」；错题本为空→「去复习」；计划详情不存在→「返回全部计划」。其余空状态逐个核对「为什么空+按钮」。
-- [ ] **字段错误内联**：AI 配置表单（地址/模型/Key）错误改内联文案+轻抖，Notice 只作汇总。
-- 验收：断网/未配置/超时三路错误各走一遍；骨架在 200ms 内完成的请求不闪现；每个空状态按钮可达且去向正确。
+- [x] **AI 骨架屏**：拍照识词/AI 整理/造句批改/翻译批改与出题/情景短文/错题分析/词根对比/例句生成/导图整理/本轮复盘的等待区统一改静态灰块骨架（`Theme.SKELETON`/`SKELETON_STRONG`，无扫光，`WordUi.DelayedShow` 200ms 延迟防闪烁，减动效静态）+ live-region 阶段文案；保留取消/离开路径与「请留在此页面」提示语义。
+- [x] **按钮加载态**：测试连接、获取模型、测试并保存、拍照识词/AI 整理、造句批改、例句生成、翻译出题/单题/批量批改、情景短文、导图整理按钮统一 `WordUi.setLoading` 禁用+进行中态，防重复提交；失败恢复可点并 Notice/内联重试。
+- [x] **空状态补下一步**：词汇关系为空→「新建主题图」；克隆音色为空→「导入音频」；错题本为空→「去复习」；计划详情不存在→「返回全部计划」；其余空状态（筛选空、分组空、相关词空、无词计划、翻译历史空、AI 配置空、日历无记录）全部核对并补齐可达下一步按钮。
+- [x] **字段错误内联**：AI 配置表单（Base URL / API Key / 模型）本地与远端字段错误统一走 `WordUi.setFieldError`（陶红描边 + 内联文案 + `Motion.shake`），Notice 只作汇总，改对即清；同步覆盖造句/例句/翻译/音色名内联表单错误。
+- 验收：`clean assembleDebug` + `ScheduleTest` 8/8 + `CoreTest` 183/183 全过；断网/未配置/超时三路错误、200ms 延迟防闪烁与空状态按钮去向经代码路径全量走查（见 `docs/agy-phase3-report.md`）；模拟器截图与小米 15 真机手感待补测。
 
 ## Phase 4 — 页面逐屏对齐
 

@@ -561,9 +561,7 @@ public final class WordEditorActivity extends ScreenActivity {
 
     private void setAiBusy(boolean busy){
         aiBusy=busy;
-        if(aiButton==null)return;
-        aiButton.setText(busy?"正在生成…":"AI 生成例句");
-        WordUi.enable(aiButton,!busy);
+        WordUi.setLoading(aiButton,busy,"生成中…","AI 生成例句");
     }
 
     private void confirmCurrent(){

@@ -2,7 +2,6 @@ package com.example.reviewreminder;
 
 import android.content.ClipData;
 import android.content.Intent;
-import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
@@ -21,7 +20,6 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
 import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -54,6 +52,11 @@ public final class ImportActivity extends ScreenActivity {
     private EditText source;
     private Future<?> pending;
     private boolean busy;
+    /** Bumped on every new job or cancel so superseded worker / AI callbacks are ignored. */
+    private int workGen;
+    private final WordUi.DelayedShow skeletonDelay=new WordUi.DelayedShow();
+    private String activeHeadline="",activeDetail="";
+    private TextView waitingHeadline,waitingDetail;
     private File cameraPhoto;
     private final List<File> pendingPhotos=new ArrayList<>();
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -69,6 +72,7 @@ public final class ImportActivity extends ScreenActivity {
     private LinearLayout photoStrip;
     private TextView photoCount;
     private Button recognizeButton;
+    private Button organiseButton;
     private TextView lineCount;
 
     private boolean alive(){return !isFinishing()&&!isDestroyed();}
@@ -104,6 +108,8 @@ public final class ImportActivity extends ScreenActivity {
     }
 
     @Override protected void onDestroy(){
+        workGen++;
+        skeletonDelay.cancel();
         AiClient.cancel(pending);
         worker.shutdownNow();
         thumbWorker.shutdownNow();
@@ -116,13 +122,17 @@ public final class ImportActivity extends ScreenActivity {
 
     private void home(){
         keepSource();
+        skeletonDelay.cancel();
         busy=false;
         source=null;
         draftSlot=null;
         photoStrip=null;
         photoCount=null;
         recognizeButton=null;
+        organiseButton=null;
         lineCount=null;
+        waitingHeadline=null;
+        waitingDetail=null;
         ui.start("录词");
         LinearLayout body=ui.body;
         boolean hasPhotos=!pendingPhotos.isEmpty();
@@ -429,10 +439,10 @@ public final class ImportActivity extends ScreenActivity {
         ui.gap(body,Theme.SPACE_16);
 
         // With photos waiting, recognition is the page's primary; text organising steps back.
-        Button organise=hasPhotos
+        organiseButton=hasPhotos
             ?ui.tonalButton("AI 整理成单词卡",0,v->aiImport())
             :ui.primaryButton("AI 整理成单词卡",v->aiImport());
-        body.addView(organise,ui.lp());
+        body.addView(organiseButton,ui.lp());
         ui.gap(body,Theme.SPACE_4);
         Button more=ui.textButton("更多录入方式",v->moreImportOptions());
         LinearLayout.LayoutParams mp=new LinearLayout.LayoutParams(-2,-2);
@@ -475,7 +485,8 @@ public final class ImportActivity extends ScreenActivity {
     }
 
     private void camera(){
-        if(!AiSettings.ready(this)){ui.toast(AiSettings.notReadyMessage(this));return;}
+        if(busy)return;
+        if(!AiSettings.ready(this)){ui.error(AiSettings.notReadyMessage(this));return;}
         try{
             cameraPhoto=newPhoto("capture-");
             Uri uri=PhotoProvider.uri(this,cameraPhoto);
@@ -508,7 +519,7 @@ public final class ImportActivity extends ScreenActivity {
                 ui.toast("已加入照片，共 "+pendingPhotos.size()+" 张");
             }else ui.toast("没有收到拍摄照片");
         }else if(request==REQUEST_GALLERY&&data!=null){
-            if(!AiSettings.ready(this)){ui.toast(AiSettings.notReadyMessage(this));return;}
+            if(!AiSettings.ready(this)){ui.error(AiSettings.notReadyMessage(this));return;}
             List<Uri> uris=new ArrayList<>();
             if(data.getClipData()!=null){
                 ClipData clip=data.getClipData();
@@ -516,11 +527,12 @@ public final class ImportActivity extends ScreenActivity {
             }else if(data.getData()!=null)uris.add(data.getData());
             if(uris.isEmpty()){ui.toast("没有选中照片");return;}
             if(uris.size()>12){ui.toast("一次最多 12 张，请分批选择");return;}
-            loading(R.drawable.ic_images,"正在读取 "+uris.size()+" 张照片…","照片只保存在本机，稍后用于识别");
+            final int gen=beginWork(null,null,"正在读取 "+uris.size()+" 张照片…","照片只保存在本机，稍后用于识别",3);
             worker.execute(()->{
                 try{
                     List<File> copied=new ArrayList<>();
                     for(Uri uri:uris){
+                        if(workGen!=gen)return;
                         File local=newPhoto("photo-");
                         try(InputStream in=getContentResolver().openInputStream(uri);OutputStream out=new FileOutputStream(local)){
                             if(in==null)throw new IOException("无法读取照片");
@@ -536,16 +548,18 @@ public final class ImportActivity extends ScreenActivity {
                         copied.add(local);
                     }
                     runOnUiThread(()->{
+                        if(!alive()||workGen!=gen)return;
+                        endWork(false);
                         pendingPhotos.addAll(copied);
-                        if(!alive())return;
                         home();
                         Feedback.tick(ui.body);
                         ui.toast("已加入 "+copied.size()+" 张，共 "+pendingPhotos.size()+" 张");
                     });
                 }catch(Exception e){
                     runOnUiThread(()->{
-                        if(!alive())return;
-                        home();
+                        if(!alive()||workGen!=gen)return;
+                        boolean wasSkeleton=endWork(true);
+                        if(wasSkeleton)home();
                         ui.error("读取照片失败："+(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage()));
                     });
                 }
@@ -553,68 +567,115 @@ public final class ImportActivity extends ScreenActivity {
         }
     }
 
-    // ── Working state ────────────────────────────────────────────────────────
+    // ── Working state (200ms-delayed static word-card skeleton) ──────────────
 
-    /** Replaces the page with a calm centred status while work runs; back is held until it ends. */
-    private void loading(int icon,String headline,String detail){
+    /**
+     * Marks an async import job busy, immediately locks triggering buttons against double taps,
+     * and schedules the static word-card skeleton after {@link Theme#SKELETON_DELAY_MS} (200ms).
+     * Requests that finish or fail within 200ms cancel the gate and never flash a skeleton page.
+     */
+    private int beginWork(Button trigger,String loadingLabel,String headline,String detail,int cardRows){
+        int gen=++workGen;
+        busy=true;
+        activeHeadline=headline;
+        activeDetail=detail;
+        if(trigger!=null)WordUi.setLoading(trigger,true,loadingLabel);
+        if(recognizeButton!=null&&recognizeButton!=trigger)WordUi.enable(recognizeButton,false);
+        if(organiseButton!=null&&organiseButton!=trigger)WordUi.enable(organiseButton,false);
+        skeletonDelay.schedule(()->{
+            if(!alive()||!busy||workGen!=gen)return;
+            renderSkeletonWaiting(cardRows);
+        });
+        return gen;
+    }
+
+    private void updateStage(int gen,String headline,String detail){
+        if(!alive()||!busy||workGen!=gen)return;
+        activeHeadline=headline;
+        if(detail!=null)activeDetail=detail;
+        if(waitingHeadline!=null)waitingHeadline.setText(headline);
+        if(waitingDetail!=null&&detail!=null)waitingDetail.setText(detail);
+    }
+
+    /** Clears busy state and delayed skeleton gate; returns true if the skeleton page had appeared. */
+    private boolean endWork(boolean restoreLandingButtons){
+        boolean shown=skeletonDelay.shown();
+        skeletonDelay.cancel();
+        busy=false;
+        waitingHeadline=null;
+        waitingDetail=null;
+        if(restoreLandingButtons&&!shown){
+            if(recognizeButton!=null)WordUi.setLoading(recognizeButton,false);
+            if(organiseButton!=null)WordUi.setLoading(organiseButton,false);
+        }
+        return shown;
+    }
+
+    /** Replaces the page with final-layout static word-card skeleton rows + stage copy + cancel path. */
+    private void renderSkeletonWaiting(int cardRows){
         keepSource();
         source=null;
         draftSlot=null;
         photoStrip=null;
         photoCount=null;
         recognizeButton=null;
+        organiseButton=null;
         lineCount=null;
         ui.start("录词");
-        Notice.setBottomOffset(this,0);
+        Notice.setBottomOffset(this,76);
         LinearLayout body=ui.body;
-        body.setGravity(Gravity.CENTER_HORIZONTAL|Gravity.CENTER_VERTICAL);
-        body.setPadding(ui.dp(Theme.SPACE_40),0,ui.dp(Theme.SPACE_40),ui.dp(96));
 
-        LinearLayout box=ui.col();
-        box.setGravity(Gravity.CENTER_HORIZONTAL);
-        box.addView(halo(icon,Theme.PRIMARY_SOFT,Theme.PRIMARY),new LinearLayout.LayoutParams(ui.dp(64),ui.dp(64)));
-        ui.gap(box,Theme.SPACE_24);
-        TextView h=ui.type(headline,Theme.T_HEADLINE);
-        h.setGravity(Gravity.CENTER);
-        h.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        box.addView(h,ui.lp());
-        ui.gap(box,Theme.SPACE_8);
-        TextView d=ui.type(detail,Theme.T_CALLOUT);
-        d.setTextColor(Theme.INK_3);
-        d.setGravity(Gravity.CENTER);
-        box.addView(d,ui.lp());
-        ui.gap(box,Theme.SPACE_24);
-        ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
-        bar.setIndeterminate(true);
-        bar.setIndeterminateTintList(ColorStateList.valueOf(Theme.PRIMARY));
-        bar.setProgressBackgroundTintList(ColorStateList.valueOf(Theme.SUNK));
-        box.addView(bar,new LinearLayout.LayoutParams(ui.dp(140),ui.dp(4)));
+        waitingHeadline=ui.type(activeHeadline,Theme.T_HEADLINE);
+        waitingHeadline.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        body.addView(waitingHeadline,ui.lpMargin(Theme.SPACE_8,0));
 
-        body.addView(box,new LinearLayout.LayoutParams(-1,-2));
-        Motion.enter(box);
-        busy=true;
+        waitingDetail=ui.type(activeDetail,Theme.T_CALLOUT);
+        waitingDetail.setTextColor(Theme.INK_2);
+        body.addView(waitingDetail,ui.lpMargin(Theme.SPACE_6,Theme.SPACE_20));
+
+        LinearLayout skeleton=ui.skeletonWordCardGroup(cardRows);
+        body.addView(skeleton,ui.lp());
+        ui.note(body,"识别完成后会自动生成词卡草稿并进入校对。");
+
+        ui.pin(ui.secondaryButton("取消并返回",v->cancelWork()));
+        Motion.enter(skeleton);
+    }
+
+    private void cancelWork(){
+        if(!busy)return;
+        workGen++;
+        AiClient.cancel(pending);
+        pending=null;
+        boolean wasSkeleton=endWork(true);
+        if(wasSkeleton)home();
+        ui.toast("已取消处理，照片和词表已保留");
     }
 
     // ── Recognise / organise ─────────────────────────────────────────────────
 
     private void cloudRecognizeAll(){
-        if(!alive()||pendingPhotos.isEmpty())return;
-        if(!AiSettings.ready(this)){ui.toast(AiSettings.notReadyMessage(this));return;}
+        if(!alive()||busy||pendingPhotos.isEmpty())return;
+        if(!AiSettings.ready(this)){ui.error(AiSettings.notReadyMessage(this));return;}
         final List<File> photos=new ArrayList<>(pendingPhotos);
-        loading(R.drawable.ic_sparkles,"正在识别 "+photos.size()+" 张照片…","通常需要十几秒，请留在此页面");
+        final int gen=beginWork(recognizeButton,"准备识别…","正在准备 "+photos.size()+" 张照片…","通常需要十几秒，请留在此页面",4);
         worker.execute(()->{
             try{
                 List<String> encoded=new ArrayList<>();
-                for(File photo:photos)encoded.add(encodeJpegBase64(photo));
+                for(File photo:photos){
+                    if(workGen!=gen)return;
+                    encoded.add(encodeJpegBase64(photo));
+                }
                 String[] images=encoded.toArray(new String[0]);
                 JSONArray paths=new JSONArray();
                 for(File photo:photos)paths.put(photo.getAbsolutePath());
                 runOnUiThread(()->{
-                    if(!alive())return;
+                    if(!alive()||workGen!=gen)return;
+                    if(recognizeButton!=null)WordUi.setLoading(recognizeButton,true,"正在识别…");
+                    updateStage(gen,"正在识别 "+photos.size()+" 张照片…","通常需要十几秒，请留在此页面");
                     pending=AiClient.chatVisionJson(this,AiPrompts.systemPhotoImport(),AiPrompts.userPhotoImportMany(photos.size()),"image/jpeg",images,new AiClient.Callback(){
                         @Override public void onResult(JSONObject json){
-                            if(!alive())return;
-                            busy=false;
+                            if(!alive()||workGen!=gen)return;
+                            boolean wasSkeleton=endWork(true);
                             try{
                                 JSONArray cleaned=cleanAiWords(json);
                                 JSONArray groups=json.optJSONArray("groups");
@@ -624,21 +685,24 @@ public final class ImportActivity extends ScreenActivity {
                                 pendingPhotos.clear();
                                 thumbs.clear();
                                 drafted(cleaned.length(),groups==null?0:groups.length(),links==null?0:links.length());
-                            }catch(Exception e){home();ui.error("识别失败："+e.getMessage());}
+                            }catch(Exception e){
+                                if(wasSkeleton)home();
+                                ui.error("识别失败："+e.getMessage());
+                            }
                         }
                         @Override public void onError(String message){
-                            if(!alive())return;
-                            busy=false;
-                            home();
+                            if(!alive()||workGen!=gen)return;
+                            boolean wasSkeleton=endWork(true);
+                            if(wasSkeleton)home();
                             ui.error(message);
                         }
                     });
                 });
             }catch(Exception e){
                 runOnUiThread(()->{
-                    if(!alive())return;
-                    busy=false;
-                    home();
+                    if(!alive()||workGen!=gen)return;
+                    boolean wasSkeleton=endWork(true);
+                    if(wasSkeleton)home();
                     ui.error("照片处理失败："+e.getMessage());
                 });
             }
@@ -701,18 +765,18 @@ public final class ImportActivity extends ScreenActivity {
 
     private void aiImport(){
         if(busy)return;
-        if(!AiSettings.ready(this)){ui.toast(AiSettings.notReadyMessage(this));return;}
+        if(!AiSettings.ready(this)){ui.error(AiSettings.notReadyMessage(this));return;}
         String raw=source==null?"":source.getText().toString().trim();
         if(raw.isEmpty()){
             ui.toast("请先粘贴或输入词表");
-            if(source!=null)source.requestFocus();
+            if(source!=null){Motion.shake(source);source.requestFocus();}
             return;
         }
-        loading(R.drawable.ic_sparkles,"正在整理单词卡…","AI 会补全释义、例句与关联关系，稍后交给你校对");
+        final int gen=beginWork(organiseButton,"正在整理…","正在整理单词卡…","AI 会补全释义、例句与关联关系，请留在此页面",4);
         pending=AiClient.chatJson(this,AiPrompts.systemImport(),AiPrompts.userImport(raw),new AiClient.Callback(){
             @Override public void onResult(JSONObject json){
-                if(!alive())return;
-                busy=false;
+                if(!alive()||workGen!=gen)return;
+                boolean wasSkeleton=endWork(true);
                 try{
                     JSONArray cleaned=cleanAiWords(json);
                     JSONArray groups=json.optJSONArray("groups");
@@ -721,12 +785,15 @@ public final class ImportActivity extends ScreenActivity {
                     saveDraft(cleaned,new JSONArray(),"AI 整理草稿，待校对",suggestedTitle,groups,links);
                     sourceText="";
                     drafted(cleaned.length(),groups==null?0:groups.length(),links==null?0:links.length());
-                }catch(Exception e){home();ui.error("整理失败："+e.getMessage());}
+                }catch(Exception e){
+                    if(wasSkeleton)home();
+                    ui.error("整理失败："+e.getMessage());
+                }
             }
             @Override public void onError(String message){
-                if(!alive())return;
-                busy=false;
-                home();
+                if(!alive()||workGen!=gen)return;
+                boolean wasSkeleton=endWork(true);
+                if(wasSkeleton)home();
                 ui.error(message);
             }
         });
@@ -814,7 +881,14 @@ public final class ImportActivity extends ScreenActivity {
     }
 
     @Override public void onBackPressed(){
-        if(busy){ui.toast("正在处理，请稍候");return;}
+        if(busy){
+            if(skeletonDelay.shown()){
+                Sheet.confirm(this,"取消正在进行的处理？","离开后会中断本次处理，已选照片和词表会保留。","留在此页","取消并返回",false,this::cancelWork);
+            }else{
+                cancelWork();
+            }
+            return;
+        }
         super.onBackPressed();
     }
 }

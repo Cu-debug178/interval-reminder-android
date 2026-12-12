@@ -10,6 +10,7 @@ import android.view.View;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import org.json.JSONArray;
@@ -32,6 +33,10 @@ public final class ExampleActivity extends ScreenActivity {
     private int position;
     private int saved;
     private EditText exampleInput;
+    private FrameLayout exampleHost;
+    private View exampleSkeleton;
+    private final WordUi.DelayedShow skeletonDelay = new WordUi.DelayedShow();
+    private boolean aiBusy;
     private String draft = "";
     private java.util.concurrent.Future<?> pending;
 
@@ -94,6 +99,7 @@ public final class ExampleActivity extends ScreenActivity {
     }
 
     @Override protected void onDestroy() {
+        skeletonDelay.cancel();
         AiClient.cancel(pending);
         interaction.release();
         super.onDestroy();
@@ -179,17 +185,19 @@ public final class ExampleActivity extends ScreenActivity {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             public void onTextChanged(CharSequence s, int start, int before, int count) {
                 draft = s.toString();
-                if (hint != null && hint.getVisibility() == View.VISIBLE && s.length() > 0) hint.setVisibility(View.GONE);
+                if (hint != null && hint.getVisibility() == View.VISIBLE && s.toString().trim().length() > 0) {
+                    WordUi.setFieldError(exampleInput, hint, null, false);
+                }
             }
             public void afterTextChanged(Editable e) {}
         });
-        stage.addView(exampleInput, WordUi.lp());
+        exampleHost = new FrameLayout(this);
+        exampleSkeleton = null;
+        exampleHost.addView(exampleInput, new FrameLayout.LayoutParams(-1, -2));
+        stage.addView(exampleHost, WordUi.lp());
 
-        hint = ui.type("", Theme.T_CAPTION);
-        hint.setTextColor(Theme.DANGER);
-        hint.setPadding(ui.dp(Theme.SPACE_4), 0, 0, 0);
-        hint.setVisibility(View.GONE);
-        stage.addView(hint, ui.lpMargin(Theme.SPACE_8, 0));
+        hint = WordUi.fieldErrorView(this);
+        stage.addView(hint, WordUi.lp());
 
         boolean last = position + 1 == indices.length;
         Button later = ui.secondaryButton("稍后补充", v -> advance());
@@ -200,17 +208,34 @@ public final class ExampleActivity extends ScreenActivity {
     }
 
     private void aiFill(JSONObject word, Button trigger) {
+        if (aiBusy) return;
         if (!AiSettings.ready(this)) {
             ui.error(AiSettings.notReadyMessage(this));
             return;
         }
         final int at = position;
-        busy(trigger, true);
+        aiBusy = true;
+        WordUi.setLoading(trigger, true, "生成中…");
+        // Overlay static skeleton lines matching exampleInput's exact box height after 200ms so fast
+        // responses/errors never flash and arriving text never shifts surrounding layout.
+        skeletonDelay.schedule(() -> {
+            if (isFinishing() || isDestroyed() || !aiBusy || position != at || exampleHost == null || exampleInput == null) return;
+            if (!exampleInput.getText().toString().trim().isEmpty()) return;
+            hideExampleSkeleton();
+            WordUi.SkeletonView sk = ui.skeletonExampleOverlay("正在为「" + word.optString("english") + "」生成英文例句…");
+            exampleSkeleton = sk.root;
+            exampleInput.setVisibility(View.INVISIBLE);
+            exampleHost.addView(exampleSkeleton, new FrameLayout.LayoutParams(-1, -1));
+            Motion.enter(exampleSkeleton);
+        });
         pending = AiClient.chatJson(this, AiPrompts.systemExample(), AiPrompts.userExample(word.optString("english"), word.optString("chinese")), new AiClient.Callback() {
             @Override public void onResult(JSONObject json) {
                 // A request abandoned on advance may still complete; ignore it entirely.
                 if (position != at) return;
-                busy(trigger, false);
+                aiBusy = false;
+                pending = null;
+                hideExampleSkeleton();
+                WordUi.setLoading(trigger, false);
                 String value = json.optString("example", "").trim();
                 if (value.isEmpty()) {
                     ui.error("模型未返回例句");
@@ -227,17 +252,22 @@ public final class ExampleActivity extends ScreenActivity {
             }
             @Override public void onError(String message) {
                 if (position != at) return;
-                busy(trigger, false);
+                aiBusy = false;
+                pending = null;
+                hideExampleSkeleton();
+                WordUi.setLoading(trigger, false);
                 ui.error(message);
             }
         });
     }
 
-    /** Inline loading state on the AI action instead of a transient toast. */
-    private static void busy(Button trigger, boolean on) {
-        trigger.setText(on ? "生成中…" : "AI 生成");
-        WordUi.enable(trigger, !on);
-        if (on) trigger.setAlpha(.6f);
+    private void hideExampleSkeleton() {
+        skeletonDelay.cancel();
+        if (exampleSkeleton != null && exampleHost != null) {
+            exampleHost.removeView(exampleSkeleton);
+            exampleSkeleton = null;
+        }
+        if (exampleInput != null) exampleInput.setVisibility(View.VISIBLE);
     }
 
     private void save(View source) {
@@ -266,6 +296,8 @@ public final class ExampleActivity extends ScreenActivity {
 
     private void advance() {
         // Abandon any AI example still in flight for the word being left.
+        aiBusy = false;
+        hideExampleSkeleton();
         AiClient.cancel(pending);
         pending = null;
         position++;
@@ -276,9 +308,7 @@ public final class ExampleActivity extends ScreenActivity {
 
     private void showHint(String message) {
         Motion.layout(stage);
-        hint.setText(message);
-        hint.setVisibility(View.VISIBLE);
-        Motion.shake(exampleInput);
+        WordUi.setFieldError(exampleInput, hint, message, true);
         exampleInput.requestFocus();
     }
 

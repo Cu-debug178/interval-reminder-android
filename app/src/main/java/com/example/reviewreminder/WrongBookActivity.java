@@ -1,14 +1,12 @@
 package com.example.reviewreminder;
 
 import android.content.Intent;
-import android.content.res.ColorStateList;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
-import android.widget.ProgressBar;
 import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -33,8 +31,11 @@ public final class WrongBookActivity extends ScreenActivity {
     private static final String[] STATUS_FILTERS={"全部","未掌握","学习中","已掌握"};
     private WordUi ui;
     private Future<?> pending;
-    /** One AI request at a time; set when a result sheet opens, cleared by its callback or dismissal. */
+    /** One AI request at a time; set when a request starts, cleared by callback or dismissal. */
     private boolean aiBusy;
+    private int aiGen;
+    private final WordUi.DelayedShow skeletonDelay=new WordUi.DelayedShow();
+    private Button scenarioButton;
     private boolean rendered;
     private int statusFilter;
 
@@ -56,6 +57,8 @@ public final class WrongBookActivity extends ScreenActivity {
     }
 
     @Override protected void onDestroy(){
+        aiGen++;
+        skeletonDelay.cancel();
         AiClient.cancel(pending);
         super.onDestroy();
     }
@@ -72,8 +75,9 @@ public final class WrongBookActivity extends ScreenActivity {
         JSONArray mistakes=AiNotes.all(this);
 
         if(rows.isEmpty()){
+            scenarioButton=null;
             ui.gap(body,Theme.SPACE_16);
-            body.addView(ui.empty(R.drawable.ic_book_x,"还没有错词","复习时下滑标记“忘记”，或拼写没有独立答对，都会收录到这里。连续两次独立拼对记为已掌握。",null,null),WordUi.lp());
+            body.addView(ui.empty(R.drawable.ic_book_x,"还没有错词","复习时下滑标记“忘记”，或拼写没有独立答对，都会收录到这里。连续两次独立拼对记为已掌握。","去复习",v->goReview()),WordUi.lp());
         }else{
             int unmastered=0,learning=0,mastered=0;
             for(Object[] row:rows){
@@ -110,7 +114,7 @@ public final class WrongBookActivity extends ScreenActivity {
             }
             ui.section(body,STATUS_FILTERS[statusFilter]+"错词","掌握度从低到高 · "+filtered.size()+" 词");
             if(filtered.isEmpty()){
-                body.addView(ui.type("当前状态没有错词。",Theme.T_CALLOUT),WordUi.lp());
+                body.addView(ui.empty(R.drawable.ic_book_x,"当前筛选下没有错词","切换回全部错词查看，或通过拼写继续巩固其他词。","查看全部错词",v->{statusFilter=0;Feedback.tick(v);render();}),WordUi.lp());
             }else{
                 LinearLayout group=ui.group();
                 for(Object[] row:filtered)addWord(group,(JSONObject)row[0],(JSONObject)row[1],(Integer)row[2],(JSONObject)row[3]);
@@ -176,9 +180,10 @@ public final class WrongBookActivity extends ScreenActivity {
         copy.addView(caption);
         box.addView(copy,WordUi.weight());
 
-        Button scenario=ui.quietPill("AI 情景短文",R.drawable.ic_sparkles,v->aiScenarioAll());
-        scenario.setContentDescription("AI 情景短文（全部错词）");
-        box.addView(scenario,new LinearLayout.LayoutParams(-2,-2));
+        scenarioButton=ui.quietPill("AI 情景短文",R.drawable.ic_sparkles,v->aiScenarioAll());
+        scenarioButton.setContentDescription("AI 情景短文（全部错词）");
+        if(aiBusy)WordUi.setLoading(scenarioButton,true,"生成中…");
+        box.addView(scenarioButton,new LinearLayout.LayoutParams(-2,-2));
         wrap.addView(box,WordUi.lp());
 
         if(pendingCount>0){
@@ -186,6 +191,27 @@ public final class WrongBookActivity extends ScreenActivity {
             wrap.addView(drill,ui.lpMargin(Theme.SPACE_16,0));
         }
         return wrap;
+    }
+
+    /** Navigates straight to the earliest due review task, or to Home when nothing is due right now. */
+    private void goReview(){
+        long now=System.currentTimeMillis();
+        long bestId=0,bestDue=Long.MAX_VALUE;
+        JSONArray tasks=Store.tasks(this);
+        for(int i=0;i<tasks.length();i++){
+            JSONObject t=tasks.optJSONObject(i);
+            if(t==null||t.optBoolean("done")||t.optBoolean("archived"))continue;
+            JSONArray w=t.optJSONArray("words");
+            if(w==null||w.length()==0)continue;
+            long due=t.optLong("due",0);
+            if(due>0&&due<=now&&due<bestDue){bestDue=due;bestId=t.optLong("id");}
+        }
+        if(bestId>0){
+            Motion.open(this,new Intent(this,ReviewActivity.class).putExtra("taskId",bestId));
+        }else{
+            Intent home=new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            Motion.replace(this,home);
+        }
     }
 
     private void startWrongDrill(List<Object[]> rows){
@@ -417,22 +443,32 @@ public final class WrongBookActivity extends ScreenActivity {
 
     // ── AI ────────────────────────────────────────────────────────────────────
     //
-    // Each action opens its result sheet at once with a quiet loading state, then fills it in
-    // place. One request at a time: a second tap while busy does nothing, and closing the sheet
-    // cancels the request. Callbacks from a superseded or cancelled request are ignored.
+    // One AI request runs at a time. The skeleton sheet waits 200ms (Theme.SKELETON_DELAY_MS) before
+    // appearing so fast completions or immediate errors (<200ms) never flash a placeholder sheet.
+    // Closing a pending sheet cancels roots/scenario (and lets analysis keep saving in background).
 
     private void aiAnalyze(long taskId,int index,JSONObject word){
         if(aiBusy)return;
         if(!AiSettings.ready(this)){ui.error(AiSettings.notReadyMessage(this));return;}
-        Sheet sheet=loadingSheet("错题分析");
-        final Future<?>[] req=new Future<?>[1];
+        final int gen=++aiGen;
+        aiBusy=true;
+        final Sheet[] sheet={null};
+        final Future<?>[] req={null};
+        final boolean[] dismissed={false};
+        skeletonDelay.schedule(()->{
+            if(gen!=aiGen||dismissed[0]||isFinishing()||isDestroyed())return;
+            sheet[0]=openSkeletonSheet("错题分析","正在分析「"+word.optString("english")+"」的记忆钩子与易混点…",3,false,()->{
+                dismissed[0]=true;
+                if(gen==aiGen){pending=null;aiBusy=false;}
+            });
+        });
         req[0]=AiClient.chatJson(this,AiPrompts.systemWrongAnalysis(),AiPrompts.userWrongAnalysis(word.optString("english"),word.optString("chinese"),word.optInt("wrongCount")),new AiClient.Callback(){
             @Override public void onResult(JSONObject json){
                 // The analysis is always saved to the word (as before the redesign), even if the
                 // sheet was closed while it was loading; only the sheet update is skipped then.
                 if(isFinishing()||isDestroyed())return;
-                boolean current=pending==req[0];
-                if(current)aiBusy=false;
+                boolean current=gen==aiGen&&!dismissed[0];
+                if(gen==aiGen){skeletonDelay.cancel();aiBusy=false;pending=null;}
                 String text="记忆钩子："+json.optString("hooks")+"\n易混点："+json.optString("confusion")+"\n建议："+json.optString("tip");
                 String saveError=null;
                 try{
@@ -452,27 +488,43 @@ public final class WrongBookActivity extends ScreenActivity {
                 content.addView(block("易混点",json.optString("confusion"),false),blockLp());
                 content.addView(block("建议",json.optString("tip"),false),blockLp());
                 if(saveError!=null)content.addView(errorText("分析未能保存："+saveError),blockLp());
-                if(!fill(sheet,content)&&saveError!=null)ui.error(saveError);
+                presentSheetResult(sheet[0],"错题分析",content);
                 render();
             }
             @Override public void onError(String message){
-                if(pending!=req[0])return;
+                if(gen!=aiGen||isFinishing()||isDestroyed())return;
+                skeletonDelay.cancel();
                 aiBusy=false;
-                fill(sheet,errorText(message));
+                pending=null;
+                presentSheetError(sheet[0],message,()->aiAnalyze(taskId,index,word));
             }
         });
-        track(sheet,req[0],false);
+        pending=req[0];
     }
 
     private void aiRoots(JSONObject word){
         if(aiBusy)return;
         if(!AiSettings.ready(this)){ui.error(AiSettings.notReadyMessage(this));return;}
-        Sheet sheet=loadingSheet("词根 / 形近对比");
-        final Future<?>[] req=new Future<?>[1];
+        final int gen=++aiGen;
+        aiBusy=true;
+        final Sheet[] sheet={null};
+        final Future<?>[] req={null};
+        skeletonDelay.schedule(()->{
+            if(gen!=aiGen||isFinishing()||isDestroyed())return;
+            sheet[0]=openSkeletonSheet("词根 / 形近对比","正在整理「"+word.optString("english")+"」的词根、派生与形近词…",3,false,()->{
+                if(gen!=aiGen)return;
+                aiGen++;
+                AiClient.cancel(req[0]);
+                pending=null;
+                aiBusy=false;
+            });
+        });
         req[0]=AiClient.chatJson(this,AiPrompts.systemRoots(),AiPrompts.userRoots(word.optString("english"),word.optString("chinese")),new AiClient.Callback(){
             @Override public void onResult(JSONObject json){
-                if(pending!=req[0])return;
+                if(gen!=aiGen||isFinishing()||isDestroyed())return;
+                skeletonDelay.cancel();
                 aiBusy=false;
+                pending=null;
                 LinearLayout content=ui.col();
                 content.addView(block("词根",json.optString("root"),true),WordUi.lp());
 
@@ -507,15 +559,17 @@ public final class WrongBookActivity extends ScreenActivity {
                 }
 
                 content.addView(block("提示",json.optString("tip"),false),blockLp());
-                fill(sheet,content);
+                presentSheetResult(sheet[0],"词根 / 形近对比",content);
             }
             @Override public void onError(String message){
-                if(pending!=req[0])return;
+                if(gen!=aiGen||isFinishing()||isDestroyed())return;
+                skeletonDelay.cancel();
                 aiBusy=false;
-                fill(sheet,errorText(message));
+                pending=null;
+                presentSheetError(sheet[0],message,()->aiRoots(word));
             }
         });
-        track(sheet,req[0]);
+        pending=req[0];
     }
 
     private void aiScenarioAll(){
@@ -537,12 +591,30 @@ public final class WrongBookActivity extends ScreenActivity {
                 if(list.length()>=12)break;
             }
             if(list.length()==0){ui.toast("暂无错词可生成情景");return;}
-            Sheet sheet=loadingSheet("情景练习");
-            final Future<?>[] req=new Future<?>[1];
+            final int gen=++aiGen;
+            aiBusy=true;
+            WordUi.setLoading(scenarioButton,true,"生成中…");
+            final Sheet[] sheet={null};
+            final Future<?>[] req={null};
+            final int count=list.length();
+            skeletonDelay.schedule(()->{
+                if(gen!=aiGen||isFinishing()||isDestroyed())return;
+                sheet[0]=openSkeletonSheet("情景练习","正在串联 "+count+" 个错词生成情景短文…",0,true,()->{
+                    if(gen!=aiGen)return;
+                    aiGen++;
+                    AiClient.cancel(req[0]);
+                    pending=null;
+                    aiBusy=false;
+                    WordUi.setLoading(scenarioButton,false);
+                });
+            });
             req[0]=AiClient.chatJson(this,AiPrompts.systemScenario(),AiPrompts.userScenario(list.toString()),new AiClient.Callback(){
                 @Override public void onResult(JSONObject json){
-                    if(pending!=req[0])return;
+                    if(gen!=aiGen||isFinishing()||isDestroyed())return;
+                    skeletonDelay.cancel();
                     aiBusy=false;
+                    pending=null;
+                    WordUi.setLoading(scenarioButton,false);
                     LinearLayout content=ui.col();
                     String title=json.optString("title").trim();
                     if(!title.isEmpty()){
@@ -559,58 +631,62 @@ public final class WrongBookActivity extends ScreenActivity {
                     LinearLayout.LayoutParams p=WordUi.lp();
                     if(!title.isEmpty())p.topMargin=dp(Theme.SPACE_12);
                     content.addView(text,p);
-                    fill(sheet,content);
+                    presentSheetResult(sheet[0],"情景练习",content);
                 }
                 @Override public void onError(String message){
-                    if(pending!=req[0])return;
+                    if(gen!=aiGen||isFinishing()||isDestroyed())return;
+                    skeletonDelay.cancel();
                     aiBusy=false;
-                    fill(sheet,errorText(message));
+                    pending=null;
+                    WordUi.setLoading(scenarioButton,false);
+                    presentSheetError(sheet[0],message,()->aiScenarioAll());
                 }
             });
-            track(sheet,req[0]);
+            pending=req[0];
         }catch(Exception e){
+            skeletonDelay.cancel();
             aiBusy=false;
+            WordUi.setLoading(scenarioButton,false);
             ui.error(message(e));
         }
     }
 
-    /** Result sheet shown immediately: final title, a quiet “正在生成…” line and a thin indeterminate bar. */
-    private Sheet loadingSheet(String title){
-        aiBusy=true;
-        LinearLayout box=ui.col();
-        box.setPadding(0,dp(Theme.SPACE_8),0,dp(Theme.SPACE_8));
-        TextView label=ui.type("正在生成…",Theme.T_CALLOUT);
-        label.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        box.addView(label,WordUi.lp());
-        ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
-        bar.setIndeterminate(true);
-        bar.setIndeterminateTintList(ColorStateList.valueOf(Theme.PRIMARY));
-        bar.setProgressBackgroundTintList(ColorStateList.valueOf(Theme.SUNK));
-        LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(dp(140),dp(4));
-        bp.topMargin=dp(Theme.SPACE_12);
-        box.addView(bar,bp);
-        return new Sheet(this).title(title).content(box).secondary("关闭",null).show();
+    /** Opens a Sheet with a static skeleton matching the final layout; dismissing runs onCancelWhilePending. */
+    private Sheet openSkeletonSheet(String title,String stageText,int blocks,boolean essayStyle,Runnable onCancelWhilePending){
+        WordUi.SkeletonView sk=ui.skeletonSheetContent(stageText,blocks,essayStyle);
+        Sheet sheet=new Sheet(this).title(title).content(sk.root).secondary("取消",null);
+        sheet.onDismiss(onCancelWhilePending);
+        return sheet.show();
     }
 
-    /** Remembers the in-flight request; closing the sheet cancels it and frees the busy guard. */
-    private void track(Sheet sheet,Future<?> req){track(sheet,req,true);}
-    /** @param cancel false keeps the request running after the sheet closes (results that are saved). */
-    private void track(Sheet sheet,Future<?> req,boolean cancel){
-        pending=req;
-        sheet.onDismiss(()->{
-            if(pending!=req)return;
-            if(cancel)AiClient.cancel(req);
-            pending=null;
-            aiBusy=false;
-        });
+    /** Fills an open skeleton Sheet in place, or opens the result Sheet directly when completed within 200ms. */
+    private void presentSheetResult(Sheet sheet,String title,View content){
+        if(sheet!=null&&sheet.isShowing()){
+            sheet.onDismiss(null);
+            Motion.layout(sheet.body);
+            sheet.clearContent().content(content);
+            if(sheet.secondaryButton()!=null)sheet.secondaryButton().setText("关闭");
+            return;
+        }
+        if(sheet==null)new Sheet(this).title(title).content(content).secondary("关闭",null).show();
     }
 
-    /** Swaps the loading state for the result (or error) while the sheet is still open. */
-    private boolean fill(Sheet sheet,View content){
-        if(!sheet.isShowing())return false;
-        Motion.layout(sheet.body);
-        sheet.clearContent().content(content);
-        return true;
+    /** Shows inline error + retry inside an open skeleton Sheet, or a Notice when failed before 200ms. */
+    private void presentSheetError(Sheet sheet,String message,Runnable retry){
+        String copy=message==null||message.isEmpty()?"AI 请求失败":message;
+        if(sheet!=null&&sheet.isShowing()){
+            sheet.onDismiss(null);
+            LinearLayout box=ui.col();
+            box.addView(errorText(copy),WordUi.lp());
+            if(retry!=null){
+                box.addView(ui.tonalButton("重试",R.drawable.ic_rotate_cw,v->{sheet.dismiss();retry.run();}),ui.lpMargin(Theme.SPACE_16,0));
+            }
+            Motion.layout(sheet.body);
+            sheet.clearContent().content(box);
+            if(sheet.secondaryButton()!=null)sheet.secondaryButton().setText("关闭");
+            return;
+        }
+        ui.error(copy);
     }
 
     private TextView errorText(String message){

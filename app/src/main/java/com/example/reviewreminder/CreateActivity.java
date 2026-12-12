@@ -33,6 +33,7 @@ public final class CreateActivity extends ScreenActivity {
     private TextView prompt, hint;
     private LinearLayout result;
     private Button submit;
+    private final WordUi.DelayedShow skeletonDelay = new WordUi.DelayedShow();
     /** Sentence restored after rotation. Cleared once the field is rebuilt. */
     private String draft;
     /** Bumps on "换一个词" so a grade for the previous visit cannot change the new screen. */
@@ -95,6 +96,7 @@ public final class CreateActivity extends ScreenActivity {
     }
 
     @Override protected void onDestroy() {
+        skeletonDelay.cancel();
         if (inflight != null && inflight.owner == this) {
             inflight.recreating = isChangingConfigurations();
             inflight.owner = null;
@@ -135,6 +137,7 @@ public final class CreateActivity extends ScreenActivity {
     private void nextWord() {
         // A grade still running for the word being left keeps running and is recorded once.
         // It is not drawn on the new word.
+        skeletonDelay.cancel();
         generation++;
         shown = null;
         int before = wordIndex;
@@ -191,17 +194,16 @@ public final class CreateActivity extends ScreenActivity {
         sentence.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             public void onTextChanged(CharSequence s, int start, int before, int count) {
-                if (hint != null && hint.getVisibility() == View.VISIBLE && s.length() > 0) hint.setVisibility(View.GONE);
+                if (hint != null && hint.getVisibility() == View.VISIBLE && s.toString().trim().length() > 0) {
+                    WordUi.setFieldError(sentence, hint, null, false);
+                }
             }
             public void afterTextChanged(Editable e) {}
         });
         ui.body.addView(sentence, WordUi.lp());
 
-        hint = ui.type("", Theme.T_CAPTION);
-        hint.setTextColor(Theme.DANGER);
-        hint.setPadding(ui.dp(Theme.SPACE_4), 0, 0, 0);
-        hint.setVisibility(View.GONE);
-        ui.body.addView(hint, ui.lpMargin(Theme.SPACE_8, 0));
+        hint = WordUi.fieldErrorView(this);
+        ui.body.addView(hint, WordUi.lp());
 
         // Teacher's notes appear here after grading.
         result = ui.col();
@@ -231,16 +233,16 @@ public final class CreateActivity extends ScreenActivity {
         // Editing the field must not start a second grade that the first result could dismiss.
         if (inflight != null && !inflight.finished && inflight.generation == generation && inflight.wordIndex == wordIndex) {
             inflight.owner = this;
-            showWaiting();
+            showWaiting(inflight);
             return;
         }
         hideKeyboard();
-        showWaiting();
         GradeJob job = new GradeJob(getApplicationContext(), wordIndex, item.optString("english"), text);
         job.generation = generation;
         job.owner = this;
         inflight = job;
         shown = null;
+        showWaiting(job);
         AiClient.chatJson(this, AiPrompts.systemCreateGrade(), AiPrompts.userCreateGrade(job.english, text), new AiClient.Callback() {
             @Override public void onResult(JSONObject json) {
                 job.ok = json.optBoolean("ok", false);
@@ -280,7 +282,7 @@ public final class CreateActivity extends ScreenActivity {
         if (job != null && job.generation == generation && job.wordIndex == wordIndex) {
             job.owner = this;
             if (!job.finished) {
-                showWaiting();
+                showWaiting(job);
                 return;
             }
             present(job, true);
@@ -305,15 +307,28 @@ public final class CreateActivity extends ScreenActivity {
         }
     }
 
-    private void showWaiting() {
-        busy(submit, true);
-        Motion.layout(ui.body);
-        result.removeAllViews();
-        TextView waiting = ui.type("正在批改…", Theme.T_CALLOUT);
-        waiting.setTextColor(Theme.INK_3);
-        waiting.setPadding(ui.dp(Theme.SPACE_4), 0, 0, 0);
-        result.addView(waiting, WordUi.lp());
-        result.setVisibility(View.VISIBLE);
+    private void showWaiting(GradeJob job) {
+        WordUi.setLoading(submit, true, "批改中…");
+        long elapsed = job == null ? 0L : Math.max(0L, android.os.SystemClock.uptimeMillis() - job.startedAt);
+        long delayMs = Math.max(0L, Theme.SKELETON_DELAY_MS - elapsed);
+        final int gen = generation;
+        final int idx = wordIndex;
+        // Wait 200ms (accounting for elapsed time across rotation) so instant failures never flash a skeleton.
+        skeletonDelay.schedule(delayMs, () -> {
+            if (isFinishing() || isDestroyed() || generation != gen || wordIndex != idx || result == null) return;
+            if (inflight == null || inflight.finished || inflight.generation != gen || inflight.wordIndex != idx) return;
+            Motion.layout(ui.body);
+            result.removeAllViews();
+            WordUi.SkeletonView sk = ui.skeletonGradeCard("AI 正在批改造句…", null);
+            result.addView(sk.root, WordUi.lp());
+            result.setVisibility(View.VISIBLE);
+            Motion.enter(sk.root);
+            ui.scroll.post(() -> {
+                int y = Math.max(0, result.getTop() - ui.dp(Theme.SPACE_16));
+                if (Motion.enabled(this)) ui.scroll.smoothScrollTo(0, y);
+                else ui.scroll.scrollTo(0, y);
+            });
+        });
     }
 
     /**
@@ -350,12 +365,16 @@ public final class CreateActivity extends ScreenActivity {
     }
 
     private void present(GradeJob job, boolean announce) {
+        boolean skeletonWasShown = skeletonDelay.shown();
+        skeletonDelay.cancel();
         shown = job;
-        busy(submit, false);
+        WordUi.setLoading(submit, false);
         if (job.error != null) {
-            Motion.layout(ui.body);
-            result.removeAllViews();
-            result.setVisibility(View.GONE);
+            if (skeletonWasShown) {
+                Motion.layout(ui.body);
+                result.removeAllViews();
+                result.setVisibility(View.GONE);
+            }
             if (announce) ui.error(job.error);
             return;
         }
@@ -379,6 +398,7 @@ public final class CreateActivity extends ScreenActivity {
         final int wordIndex;
         final String english;
         final String text;
+        final long startedAt = android.os.SystemClock.uptimeMillis();
         int generation;
         CreateActivity owner;
         boolean recreating;
@@ -462,22 +482,19 @@ public final class CreateActivity extends ScreenActivity {
         });
     }
 
-    private void busy(Button trigger, boolean on) {
-        if (trigger == null) return;
-        trigger.setText(on ? "批改中…" : "提交批改");
-        trigger.setEnabled(!on);
-        trigger.setAlpha(on ? .72f : 1f);
-    }
-
     private void showHint(String message) {
         Motion.layout(ui.body);
-        hint.setText(message);
-        hint.setVisibility(View.VISIBLE);
-        Motion.shake(sentence);
+        WordUi.setFieldError(sentence, hint, message, true);
         sentence.requestFocus();
     }
 
     @Override public void onBackPressed() {
+        boolean gradingNow = inflight != null && !inflight.finished && inflight.generation == generation && inflight.wordIndex == wordIndex;
+        if (gradingNow) {
+            finish();
+            ui.toast("批改将在后台完成，如需改进会自动记入错题本");
+            return;
+        }
         boolean unsaved = sentence != null && !sentence.getText().toString().trim().isEmpty()
                 && (result == null || result.getVisibility() != View.VISIBLE);
         if (!unsaved) {

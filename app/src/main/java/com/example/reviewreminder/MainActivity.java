@@ -90,6 +90,8 @@ public class MainActivity extends ScreenActivity {
     private Sheet aiEditor;
     /** Page-level “测试连接” button disabled for the current retest. */
     private Button aiPageTestButton;
+    /** Guards against overlapping connection checks triggered from page or sheet menu. */
+    private boolean aiPageTesting;
     /** A list retest finished while the editor was open; refresh after the sheet closes. */
     private boolean aiListDirty;
 
@@ -168,7 +170,7 @@ public class MainActivity extends ScreenActivity {
         super.onBackPressed();
     }
 
-    @Override protected void onDestroy(){interaction.release();super.onDestroy();}
+    @Override protected void onDestroy(){AiClient.cancel(aiJob);interaction.release();super.onDestroy();}
 
     // ══ Shell & navigation ════════════════════════════════════════════════════
     private void buildShell(){
@@ -294,6 +296,7 @@ public class MainActivity extends ScreenActivity {
         aiProbeGen++;
         AiClient.cancel(aiJob);
         aiPageTestButton=null;
+        aiPageTesting=false;
         if(aiEditor!=null&&aiEditor.isShowing())aiEditor.dismiss();
         animateNumbers=fresh;
         saveSettings=null;
@@ -933,13 +936,7 @@ public class MainActivity extends ScreenActivity {
         monthTitle=ui.type("",Theme.T_HEADLINE);
         monthTitle.setFontFeatureSettings("tnum");
         head.addView(monthTitle,WordUi.weight());
-        calendarToday=ui.quietPill("今天",0,v->{
-            long now=System.currentTimeMillis();
-            int direction=Long.compare(dayStart(now),dayStart(calendarDate));
-            calendarDate=now;
-            fillMonth(direction);
-            fillAgenda(true);
-        });
+        calendarToday=ui.quietPill("今天",0,v->jumpToToday());
         head.addView(calendarToday,margins(-2,dp2(Theme.BUTTON_SMALL),0,0,Theme.SPACE_4,0));
         head.addView(ui.iconButton(R.drawable.ic_chevron_left,"上个月",v->shiftMonth(-1)),new LinearLayout.LayoutParams(dp(44),dp(44)));
         head.addView(ui.iconButton(R.drawable.ic_chevron_right,"下个月",v->shiftMonth(1)),new LinearLayout.LayoutParams(dp(44),dp(44)));
@@ -962,6 +959,14 @@ public class MainActivity extends ScreenActivity {
         content.addView(calendarAgenda,WordUi.lp());
         fillMonth(0);
         fillAgenda(false);
+    }
+
+    private void jumpToToday(){
+        long now=System.currentTimeMillis();
+        int direction=Long.compare(dayStart(now),dayStart(calendarDate));
+        calendarDate=now;
+        fillMonth(direction);
+        fillAgenda(true);
     }
 
     private void shiftMonth(int delta){
@@ -1114,12 +1119,10 @@ public class MainActivity extends ScreenActivity {
         boolean isToday=start==dayStart(System.currentTimeMillis());
         ui.section(calendarAgenda,(isToday?"今天 · ":"")+format("M月d日",start)+" "+format("EEEE",start),events.isEmpty()?null:events.size()+" 项");
         if(events.isEmpty()){
-            TextView empty=ui.type("当天没有计划或完成记录",Theme.T_CALLOUT);
-            empty.setTextColor(Theme.INK_3);
-            empty.setGravity(Gravity.CENTER);
-            empty.setPadding(dp(Theme.SPACE_16),dp(Theme.SPACE_24),dp(Theme.SPACE_16),dp(Theme.SPACE_24));
-            empty.setBackground(Theme.shape(this,Theme.SURFACE,Theme.RADIUS_GROUP));
-            calendarAgenda.addView(empty,WordUi.lp());
+            calendarAgenda.addView(ui.empty(R.drawable.ic_calendar_days,"当天没有计划或完成记录",
+                isToday?"今天暂无到期或已完成的复习任务。":"有计划复习或完成记录的日期会在上方日历打点标注。",
+                isToday?"去录词":"回到今天",
+                isToday?v->Motion.open(this,new Intent(this,ImportActivity.class)):v->jumpToToday()),WordUi.lp());
         }else{
             LinearLayout group=ui.group();
             for(Object[] e:events)agendaRow(group,(Long)e[0],(String)e[1],(String)e[2],(Long)e[3],(Boolean)e[4]);
@@ -1834,25 +1837,26 @@ public class MainActivity extends ScreenActivity {
         }
         current.addView(block,WordUi.lp());
         Button test=ui.tonalButton("测试连接",0,v->testAiConfig(AiSettings.active(this),(Button)v));
+        aiPageTestButton=test;
+        if(aiPageTesting)WordUi.setLoading(test,true,"正在检测连接…");
         current.addView(test,margins(-1,-2,Theme.ROW_PAD,0,Theme.ROW_PAD,Theme.SPACE_16));
         content.addView(current,WordUi.lp());
 
         JSONArray configs=AiSettings.configs(this);
         ui.section(content,"已添加的配置",configs.length()==0?null:String.valueOf(configs.length()));
-        LinearLayout list=ui.group();
         if(configs.length()==0){
-            TextView empty=ui.type("还没有检测通过的配置",Theme.T_CALLOUT);
-            empty.setTextColor(Theme.INK_3);
-            empty.setPadding(dp(Theme.ROW_PAD),dp(Theme.SPACE_16),dp(Theme.ROW_PAD),dp(Theme.SPACE_16));
-            list.addView(empty,WordUi.lp());
+            content.addView(ui.empty(R.drawable.ic_sparkles,"还没有检测通过的配置",
+                "支持 DeepSeek、小米 MiMo 或任意 OpenAI 兼容地址，连接检测通过后会显示在这里。",
+                "添加配置",v->showAiEditor(null)),WordUi.lp());
         }else{
+            LinearLayout list=ui.group();
             for(int i=0;i<configs.length();i++){
                 JSONObject config=configs.optJSONObject(i);
                 if(config!=null)aiConfigRow(list,config);
             }
+            content.addView(list,WordUi.lp());
+            content.addView(ui.tonalButton("添加配置",R.drawable.ic_plus,v->showAiEditor(null)),margins(-1,-2,0,Theme.SPACE_16,0,0));
         }
-        content.addView(list,WordUi.lp());
-        content.addView(ui.tonalButton("添加配置",R.drawable.ic_plus,v->showAiEditor(null)),margins(-1,-2,0,Theme.SPACE_16,0,0));
         ui.note(content,"可添加多项配置：DeepSeek、小米 MiMo，或任意 OpenAI 兼容地址（可带或不带 /v1）。只有连接检测通过才会列入上方列表，并显示当前模型。Key 经本机密钥库加密，保存后只显示掩码。");
 
         settingsDraft=()->String.valueOf(enabled.isChecked());
@@ -1912,17 +1916,24 @@ public class MainActivity extends ScreenActivity {
     }
 
     private void testAiConfig(JSONObject config,Button button){
+        if(aiPageTesting)return;
         if(config==null){error("请先添加一项通过检测的配置");return;}
         String id=config.optString("id");
         String key=AiSecrets.readApiKey(this,id);
         if(key.isEmpty()){error("这项配置缺少 API Key");return;}
         int probe=++aiProbeGen;
         AiClient.cancel(aiJob);
-        releasePageTestButton();
-        if(button!=null){aiPageTestButton=button;button.setText("正在检测连接…");WordUi.enable(button,false);}
-        else toast("正在检测连接…");
+        aiPageTesting=true;
+        Button target=button!=null?button:aiPageTestButton;
+        if(target!=null&&target.isAttachedToWindow()){
+            aiPageTestButton=target;
+            WordUi.setLoading(target,true,"正在检测连接…");
+        }else{
+            toast("正在检测连接…");
+        }
         aiJob=AiClient.probe(config.optString("baseUrl"),key,config.optString("model"),(ok,message,models)->{
             if(probe!=aiProbeGen||isFinishing())return;
+            aiPageTesting=false;
             if(!AiSettings.markCheck(this,id,ok,ok?"已连接":message)){
                 releasePageTestButton();
                 error("设置未能保存");
@@ -1932,18 +1943,17 @@ public class MainActivity extends ScreenActivity {
             else error(message);
             // Rebuilding the page dismisses an open editor and drops an in-flight save.
             if(aiEditor!=null&&aiEditor.isShowing()){releasePageTestButton();aiListDirty=true;return;}
-            aiPageTestButton=null;
+            releasePageTestButton();
             renderAtScroll();
         });
     }
 
     /** Puts the page test button back. A newer editor check supersedes the retest and must not leave it disabled. */
     private void releasePageTestButton(){
+        aiPageTesting=false;
         Button button=aiPageTestButton;
-        aiPageTestButton=null;
         if(button==null||!button.isAttachedToWindow())return;
-        button.setText("测试连接");
-        WordUi.enable(button,true);
+        WordUi.setLoading(button,false,null,"测试连接");
     }
 
     private void showAiEditor(JSONObject existing){
@@ -1964,19 +1974,26 @@ public class MainActivity extends ScreenActivity {
         base.setSingleLine(true);
         base.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_URI);
         form.addView(base,WordUi.lp());
+        TextView baseErr=WordUi.fieldErrorView(this);
+        form.addView(baseErr,WordUi.lp());
         String storedKey=editing?AiSecrets.readApiKey(this,existingId):"";
         fieldLabel(form,"API Key",Theme.SPACE_16);
         EditText key=ui.input(storedKey.isEmpty()?"粘贴 API Key":"留空则保留已保存："+AiSecrets.mask(storedKey),"");
         key.setSingleLine(true);
         key.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
         form.addView(key,WordUi.lp());
+        TextView keyErr=WordUi.fieldErrorView(this);
+        form.addView(keyErr,WordUi.lp());
         fieldLabel(form,"模型",Theme.SPACE_16);
         EditText model=ui.input("模型名，可手动填写",editing?existing.optString("model"):AiSettings.DEEPSEEK_MODEL);
         model.setSingleLine(true);
         form.addView(model,WordUi.lp());
+        TextView modelErr=WordUi.fieldErrorView(this);
+        form.addView(modelErr,WordUi.lp());
         Button fetch=ui.tonalButton("获取模型",0,null);
         form.addView(fetch,margins(-1,-2,0,Theme.SPACE_12,0,0));
         TextView status=ui.type("",Theme.T_CALLOUT);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         status.setVisibility(View.GONE);
         form.addView(status,margins(-1,-2,Theme.SPACE_4,Theme.SPACE_8,0,0));
         if(editing){
@@ -1992,9 +2009,43 @@ public class MainActivity extends ScreenActivity {
 
         final boolean[] nameEdited={editing},ignoreName={false},running={false};
         final int[] testedProvider={initial};
+        // Tracks the exact value rejected by a remote check so inline errors clear only once fixed/edited.
+        final String[] failedBase={null},failedKey={null},failedModel={null};
         onText(name,()->{if(!ignoreName[0])nameEdited[0]=true;});
+        onText(base,()->{
+            if(status.getVisibility()==View.VISIBLE)status.setVisibility(View.GONE);
+            if(baseErr.getVisibility()==View.VISIBLE){
+                String cur=base.getText().toString();
+                if(AiSettings.validateBase(cur)==null&&(failedBase[0]==null||!cur.trim().equals(failedBase[0]))){
+                    failedBase[0]=null;
+                    WordUi.setFieldError(base,baseErr,null,false);
+                }
+            }
+        });
+        onText(key,()->{
+            if(status.getVisibility()==View.VISIBLE)status.setVisibility(View.GONE);
+            if(keyErr.getVisibility()==View.VISIBLE){
+                String typed=key.getText().toString().trim();
+                String eff=typed.isEmpty()?storedKey:typed;
+                if(!eff.isEmpty()&&(failedKey[0]==null||!eff.equals(failedKey[0]))){
+                    failedKey[0]=null;
+                    WordUi.setFieldError(key,keyErr,null,false);
+                }
+            }
+        });
+        onText(model,()->{
+            if(status.getVisibility()==View.VISIBLE)status.setVisibility(View.GONE);
+            if(modelErr.getVisibility()==View.VISIBLE){
+                String cur=model.getText().toString().trim();
+                if(!cur.isEmpty()&&(failedModel[0]==null||!cur.equals(failedModel[0]))){
+                    failedModel[0]=null;
+                    WordUi.setFieldError(model,modelErr,null,false);
+                }
+            }
+        });
         provider.setOnPick(position->{
             if(running[0]){provider.setSelected(testedProvider[0],false);return;}
+            status.setVisibility(View.GONE);
             if(position==AiSettings.PROVIDER_DEEPSEEK){
                 base.setText(AiSettings.DEEPSEEK_URL);
                 String current=model.getText().toString().trim();
@@ -2017,23 +2068,35 @@ public class MainActivity extends ScreenActivity {
             if(running[0])return;
             String typed=key.getText().toString().trim();
             String effective=typed.isEmpty()?storedKey:typed;
-            String baseError=AiSettings.validateBase(base.getText().toString());
-            if(baseError!=null){showAiStatus(status,baseError,true);return;}
-            if(effective.isEmpty()){showAiStatus(status,"请填写 API Key",true);return;}
+            String fetchBase=base.getText().toString();
+            String baseError=AiSettings.validateBase(fetchBase);
+            String keyError=effective.isEmpty()?"请填写 API Key":null;
+            failedBase[0]=null;failedKey[0]=null;
+            WordUi.setFieldError(base,baseErr,baseError,baseError!=null);
+            WordUi.setFieldError(key,keyErr,keyError,keyError!=null);
+            status.setVisibility(View.GONE);
+            if(baseError!=null||keyError!=null){
+                (baseError!=null?base:key).requestFocus();
+                error(baseError!=null&&keyError!=null?"请先填写有效的接口地址和 API Key":(baseError!=null?"请检查接口地址":"请填写 API Key"));
+                return;
+            }
             int probe=++aiProbeGen;
             AiClient.cancel(aiJob);
             releasePageTestButton();
             running[0]=true;
             testedProvider[0]=provider.getSelectedItemPosition();
-            lockAiForm(true,name,base,key,model,provider,fetch,null);
-            fetch.setText("正在获取模型…");
-            String fetchBase=base.getText().toString();
+            Button save=sheet.primaryButton();
+            WordUi.setLoading(fetch,true,"正在获取模型…");
+            lockAiForm(true,name,base,key,model,provider,null,save);
             aiJob=AiClient.models(fetchBase,effective,(ok,message,models)->{
                 if(probe!=aiProbeGen||isFinishing()||!sheet.isShowing())return;
                 running[0]=false;
-                fetch.setText("获取模型");
-                lockAiForm(false,name,base,key,model,provider,fetch,null);
-                if(!ok){showAiStatus(status,message,true);error(message);return;}
+                WordUi.setLoading(fetch,false,null,"获取模型");
+                lockAiForm(false,name,base,key,model,provider,null,save);
+                if(!ok){
+                    routeAiFormError(message,fetchBase,effective,"",base,baseErr,failedBase,key,keyErr,failedKey,model,modelErr,failedModel,status);
+                    return;
+                }
                 if(models==null||models.isEmpty()){showAiStatus(status,message,false);toast(message);return;}
                 status.setVisibility(View.GONE);
                 toast(message);
@@ -2049,26 +2112,42 @@ public class MainActivity extends ScreenActivity {
             String baseValue=base.getText().toString();
             int providerValue=provider.getSelectedItemPosition();
             String baseError=AiSettings.validateBase(baseValue);
-            if(baseError!=null){showAiStatus(status,baseError,true);return false;}
-            if(effective.isEmpty()){showAiStatus(status,"请填写 API Key",true);return false;}
-            if(chosen.isEmpty()){showAiStatus(status,"请填写或选择模型",true);return false;}
+            String keyError=effective.isEmpty()?"请填写 API Key":null;
+            String modelError=chosen.isEmpty()?"请填写或选择模型":null;
+            failedBase[0]=null;failedKey[0]=null;failedModel[0]=null;
+            WordUi.setFieldError(base,baseErr,baseError,baseError!=null);
+            WordUi.setFieldError(key,keyErr,keyError,keyError!=null);
+            WordUi.setFieldError(model,modelErr,modelError,modelError!=null);
+            status.setVisibility(View.GONE);
+            int errCount=(baseError!=null?1:0)+(keyError!=null?1:0)+(modelError!=null?1:0);
+            if(errCount>0){
+                if(baseError!=null)base.requestFocus();
+                else if(keyError!=null)key.requestFocus();
+                else model.requestFocus();
+                if(errCount>1)error("请修正标红的 "+errCount+" 项配置");
+                else error(baseError!=null?"请检查接口地址":(keyError!=null?"请填写 API Key":"请填写或选择模型"));
+                return false;
+            }
             int probe=++aiProbeGen;
             AiClient.cancel(aiJob);
             releasePageTestButton();
             running[0]=true;
             testedProvider[0]=providerValue;
             Button save=sheet.primaryButton();
-            save.setText("正在检测连接…");
-            lockAiForm(true,name,base,key,model,provider,fetch,save);
+            WordUi.setLoading(save,true,"正在检测连接…");
+            lockAiForm(true,name,base,key,model,provider,fetch,null);
             String displayName=name.getText().toString().trim();
             if(displayName.isEmpty())displayName=AiSettings.defaultName(providerValue);
             final String finalName=displayName;
             aiJob=AiClient.probe(baseValue,effective,chosen,(ok,message,models)->{
                 if(probe!=aiProbeGen||isFinishing()||!sheet.isShowing())return;
                 running[0]=false;
-                save.setText("测试并保存");
-                lockAiForm(false,name,base,key,model,provider,fetch,save);
-                if(!ok){showAiStatus(status,message,true);error(message);return;}
+                WordUi.setLoading(save,false,null,"测试并保存");
+                lockAiForm(false,name,base,key,model,provider,fetch,null);
+                if(!ok){
+                    routeAiFormError(message,baseValue,effective,chosen,base,baseErr,failedBase,key,keyErr,failedKey,model,modelErr,failedModel,status);
+                    return;
+                }
                 boolean makeActive=existing==null&&AiSettings.active(this)==null;
                 String detail=message.startsWith("连接成功")?"已连接":message;
                 // Persist the endpoint that was actually probed, not a provider switch made during the check.
@@ -2087,10 +2166,46 @@ public class MainActivity extends ScreenActivity {
             return false;
         });
         sheet.onDismiss(()->{
+            if(running[0]){
+                running[0]=false;
+                aiProbeGen++;
+                AiClient.cancel(aiJob);
+            }
             if(aiEditor==sheet)aiEditor=null;
             if(aiListDirty&&settingsCategory==4&&currentPage==2){aiListDirty=false;renderAtScroll();}
         });
         sheet.show();
+    }
+
+    /** Routes field-specific AI probe/model errors inline to the owning field; Notice carries a concise summary. */
+    private void routeAiFormError(String message,String testedBase,String testedKey,String testedModel,
+            EditText base,TextView baseErr,String[] failedBase,
+            EditText key,TextView keyErr,String[] failedKey,
+            EditText model,TextView modelErr,String[] failedModel,
+            TextView status){
+        String copy=message==null||message.isEmpty()?"连接失败":message;
+        if(copy.startsWith("地址无效")||copy.startsWith("接口地址")){
+            failedBase[0]=testedBase==null?"":testedBase.trim();
+            WordUi.setFieldError(base,baseErr,copy,true);
+            base.requestFocus();
+            status.setVisibility(View.GONE);
+            error("接口地址无效，请检查表单提示");
+        }else if(copy.startsWith("密钥被拒绝")||copy.startsWith("请填写 API Key")){
+            failedKey[0]=testedKey==null?"":testedKey;
+            WordUi.setFieldError(key,keyErr,copy,true);
+            key.requestFocus();
+            status.setVisibility(View.GONE);
+            error("API Key 被拒绝，请检查表单提示");
+        }else if(copy.startsWith("模型")||copy.startsWith("请填写或选择模型")){
+            failedModel[0]=testedModel==null?"":testedModel;
+            WordUi.setFieldError(model,modelErr,copy,true);
+            model.requestFocus();
+            status.setVisibility(View.GONE);
+            error("模型不可用，请检查表单提示");
+        }else{
+            showAiStatus(status,copy,true);
+            error(copy);
+        }
     }
 
     /** Locks the form while a check is in flight so a later edit cannot be saved as if it were tested. */

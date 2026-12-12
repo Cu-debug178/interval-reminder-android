@@ -362,6 +362,218 @@ final class WordUi {
     /** Disabled controls fade back instead of changing colour. */
     static void enable(View v,boolean on){v.setEnabled(on);v.setAlpha(on?1f:.38f);}
 
+    /**
+     * Unified async button loading state: disables immediately to prevent duplicate submissions,
+     * shows legible working alpha (0.62), resets any mid-press scale, and saves/restores the
+     * original label and leading icon across updates (e.g. batch progress "批改中 (2/5)…").
+     */
+    static void setLoading(Button b,boolean loading){setLoading(b,loading,null,null);}
+    static void setLoading(Button b,boolean loading,String loadingLabel){setLoading(b,loading,loadingLabel,null);}
+    static void setLoading(Button b,boolean loading,String loadingLabel,String idleOverride){
+        if(b==null)return;
+        if(loading){
+            if(!Boolean.TRUE.equals(b.getTag(R.id.btn_loading))){
+                b.setTag(R.id.btn_idle_label,b.getText());
+                Drawable[] ds=b.getCompoundDrawables();
+                b.setTag(R.id.btn_idle_icon,ds[0]);
+                b.setTag(R.id.btn_loading,Boolean.TRUE);
+            }
+            if(loadingLabel!=null)b.setText(loadingLabel);
+            b.animate().cancel();
+            b.setScaleX(1f);
+            b.setScaleY(1f);
+            b.setEnabled(false);
+            b.setAlpha(.62f);
+        }else{
+            boolean wasLoading=Boolean.TRUE.equals(b.getTag(R.id.btn_loading));
+            b.setTag(R.id.btn_loading,Boolean.FALSE);
+            if(idleOverride!=null){
+                b.setText(idleOverride);
+            }else if(wasLoading){
+                Object saved=b.getTag(R.id.btn_idle_label);
+                if(saved instanceof CharSequence)b.setText((CharSequence)saved);
+            }
+            if(wasLoading){
+                Object savedIcon=b.getTag(R.id.btn_idle_icon);
+                Drawable[] ds=b.getCompoundDrawables();
+                b.setCompoundDrawables(savedIcon instanceof Drawable?(Drawable)savedIcon:null,ds[1],ds[2],ds[3]);
+            }
+            enable(b,true);
+        }
+    }
+
+    /**
+     * Delays revealing a loading skeleton by {@link Theme#SKELETON_DELAY_MS} (200ms) so fast
+     * responses or immediate errors (<200ms) never flash a placeholder frame.
+     *
+     * Invariants:
+     * - {@link #cancel()} is idempotent and prevents the scheduled runnable from firing even if
+     *   the Looper already dequeued it; call on result, error, user cancel, or onDestroy.
+     * - {@link #shown()} tells callers whether the skeleton actually became visible so fast paths
+     *   can skip redundant layout transitions.
+     */
+    static final class DelayedShow {
+        private static final android.os.Handler MAIN=new android.os.Handler(android.os.Looper.getMainLooper());
+        private Runnable pending;
+        private boolean shown;
+
+        void schedule(Runnable show){schedule(Theme.SKELETON_DELAY_MS,show);}
+        void schedule(long delayMs,Runnable show){
+            cancel();
+            if(delayMs<=0L){
+                shown=true;
+                show.run();
+                return;
+            }
+            Runnable task=new Runnable(){
+                @Override public void run(){
+                    if(pending!=this)return;
+                    pending=null;
+                    shown=true;
+                    show.run();
+                }
+            };
+            pending=task;
+            MAIN.postDelayed(task,delayMs);
+        }
+        void cancel(){
+            if(pending!=null){MAIN.removeCallbacks(pending);pending=null;}
+            shown=false;
+        }
+        boolean shown(){return shown;}
+    }
+
+    /** Container + live-updatable stage text for static AI skeleton placeholders. */
+    static final class SkeletonView {
+        final View root;
+        final TextView stage;
+        SkeletonView(View root,TextView stage){this.root=root;this.stage=stage;}
+    }
+
+    /** Static proportional skeleton bar (no shimmer; reduced-motion identical). */
+    View skeletonBar(float widthFraction,int heightDp,boolean strong){
+        LinearLayout line=row();
+        line.setWeightSum(1f);
+        line.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        View bar=new View(a);
+        bar.setBackground(Theme.shape(a,strong?Theme.SKELETON_STRONG:Theme.SKELETON,Theme.RADIUS_SKELETON));
+        float clamped=Math.max(.1f,Math.min(1f,widthFraction));
+        line.addView(bar,new LinearLayout.LayoutParams(0,dp(heightDp),clamped));
+        return line;
+    }
+
+    /** Fixed-dp static skeleton pill (verdict chip / badge placeholder). */
+    View skeletonPill(int widthDp,int heightDp,int radiusDp,boolean strong){
+        View v=new View(a);
+        v.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        v.setBackground(Theme.shape(a,strong?Theme.SKELETON_STRONG:Theme.SKELETON,radiusDp));
+        v.setLayoutParams(new LinearLayout.LayoutParams(dp(widthDp),dp(heightDp)));
+        return v;
+    }
+
+    /**
+     * Static word-card skeleton rows matching the final proofread / list group layout.
+     * Used by photo recognition, AI text organise, translation batch generation, and AI mind-map.
+     */
+    LinearLayout skeletonWordCardGroup(int count){
+        LinearLayout g=group();
+        g.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        float[] heads={.42f,.34f,.48f,.38f};
+        float[] meanings={.84f,.72f,.88f,.76f};
+        float[] subs={.58f,.66f,.52f,.60f};
+        int rows=Math.max(1,count);
+        for(int i=0;i<rows;i++){
+            divide(g,Theme.ROW_PAD);
+            LinearLayout r=col();
+            r.setPadding(dp(Theme.ROW_PAD),dp(14),dp(Theme.ROW_PAD),dp(14));
+            LinearLayout top=row();
+            top.addView(skeletonBar(heads[i%heads.length],17,true),weight());
+            View chip=skeletonPill(44,18,9,false);
+            LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(dp(44),dp(18));
+            cp.leftMargin=dp(Theme.SPACE_12);
+            top.addView(chip,cp);
+            r.addView(top,lp());
+            r.addView(skeletonBar(meanings[i%meanings.length],13,false),lpMargin(Theme.SPACE_8,0));
+            r.addView(skeletonBar(subs[i%subs.length],11,false),lpMargin(Theme.SPACE_6,0));
+            g.addView(r,lp());
+        }
+        return g;
+    }
+
+    /**
+     * Static grading-result skeleton card matching CreateActivity / TranslationActivity feedback
+     * card dimensions so arriving AI feedback swaps in without layout shift.
+     */
+    SkeletonView skeletonGradeCard(String stageText,Runnable onCancel){
+        LinearLayout c=card();
+        LinearLayout top=row();
+        TextView stage=type(stageText,Theme.T_CAPTION);
+        stage.setTextColor(Theme.INK_2);
+        stage.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        top.addView(stage,weight());
+        if(onCancel!=null){
+            Button cancel=textButton("取消",v->onCancel.run());
+            cancel.setTextColor(Theme.INK_2);
+            Theme.applyRipple(cancel,cancel.getBackground(),Theme.RIPPLE_LIGHT);
+            cancel.setMinHeight(dp(Theme.TOUCH));cancel.setMinimumHeight(dp(Theme.TOUCH));
+            top.addView(cancel,new LinearLayout.LayoutParams(-2,-2));
+        }
+        c.addView(top,lp());
+        c.addView(skeletonPill(56,22,11,true),lpMargin(Theme.SPACE_8,0));
+        c.addView(skeletonBar(.96f,14,false),lpMargin(Theme.SPACE_12,0));
+        c.addView(skeletonBar(.76f,14,false),lpMargin(Theme.SPACE_8,0));
+        c.addView(skeletonPill(56,10,5,true),lpMargin(Theme.SPACE_20,0));
+        c.addView(skeletonBar(.92f,16,false),lpMargin(Theme.SPACE_8,0));
+        c.addView(skeletonBar(.64f,16,false),lpMargin(Theme.SPACE_8,0));
+        c.addView(skeletonPill(42,10,5,true),lpMargin(Theme.SPACE_20,0));
+        c.addView(skeletonBar(.82f,13,false),lpMargin(Theme.SPACE_8,0));
+        return new SkeletonView(c,stage);
+    }
+
+    /**
+     * Static Sheet skeleton matching AI analysis/roots/summary blocks or scenario essay paragraphs.
+     */
+    SkeletonView skeletonSheetContent(String stageText,int blocks,boolean essayStyle){
+        LinearLayout box=col();
+        box.setPadding(0,dp(Theme.SPACE_4),0,dp(Theme.SPACE_8));
+        TextView stage=type(stageText,Theme.T_CALLOUT);
+        stage.setTextColor(Theme.INK_2);
+        stage.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        box.addView(stage,lp());
+        if(essayStyle){
+            box.addView(skeletonBar(.56f,18,true),lpMargin(Theme.SPACE_16,0));
+            float[] lines={1f,.94f,.98f,.90f,.68f};
+            for(int i=0;i<lines.length;i++){
+                box.addView(skeletonBar(lines[i],14,false),lpMargin(i==0?Theme.SPACE_12:Theme.SPACE_8,0));
+            }
+        }else{
+            int[] heads={56,48,44};
+            float[] first={.96f,.90f,.94f};
+            float[] second={.74f,.66f,.78f};
+            int n=Math.max(1,blocks);
+            for(int i=0;i<n;i++){
+                box.addView(skeletonPill(heads[i%heads.length],10,5,true),lpMargin(Theme.SPACE_16,0));
+                box.addView(skeletonBar(first[i%first.length],14,false),lpMargin(Theme.SPACE_8,0));
+                box.addView(skeletonBar(second[i%second.length],14,false),lpMargin(Theme.SPACE_6,0));
+            }
+        }
+        return new SkeletonView(box,stage);
+    }
+
+    /** Static overlay matching a 3-line sentence input so ExampleActivity AI fill never shifts layout. */
+    SkeletonView skeletonExampleOverlay(String stageText){
+        LinearLayout box=col();
+        box.setPadding(dp(Theme.SPACE_16),dp(14),dp(Theme.SPACE_16),dp(14));
+        box.setBackground(Theme.shape(a,Theme.SURFACE,Theme.RADIUS_FIELD,Theme.HAIRLINE,1));
+        TextView stage=type(stageText,Theme.T_CAPTION);
+        stage.setTextColor(Theme.INK_2);
+        stage.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        box.addView(stage,lp());
+        box.addView(skeletonBar(.92f,15,false),lpMargin(Theme.SPACE_12,0));
+        box.addView(skeletonBar(.64f,15,false),lpMargin(Theme.SPACE_8,0));
+        return new SkeletonView(box,stage);
+    }
+
     /** 48dp borderless icon button with circular ripple. */
     ImageButton iconButton(int icon,String description,View.OnClickListener click){
         ImageButton b=new ImageButton(a);b.setImageResource(icon);b.setContentDescription(description);
@@ -408,7 +620,14 @@ final class WordUi {
         if(icon!=0){FrameLayout halo=new FrameLayout(a);halo.setBackground(Theme.oval(Theme.PRIMARY_SOFT));ImageView i=icon(icon,Theme.PRIMARY);FrameLayout.LayoutParams ip=new FrameLayout.LayoutParams(dp(24),dp(24),Gravity.CENTER);halo.addView(i,ip);box.addView(halo,new LinearLayout.LayoutParams(dp(52),dp(52)));gap(box,Theme.SPACE_16);}
         TextView h=type(title,Theme.T_HEADLINE);h.setGravity(Gravity.CENTER);box.addView(h);gap(box,Theme.SPACE_6);
         TextView d=type(detail,Theme.T_CALLOUT);d.setGravity(Gravity.CENTER);d.setTextColor(Theme.INK_3);box.addView(d);
-        if(action!=null){gap(box,Theme.SPACE_16);box.addView(pill(action,0,run),new LinearLayout.LayoutParams(-2,-2));}
+        if(action!=null){
+            gap(box,Theme.SPACE_16);
+            Button btn=pill(action,0,run);
+            btn.setMinHeight(dp(Theme.TOUCH));btn.setMinimumHeight(dp(Theme.TOUCH));
+            btn.setPadding(dp(Theme.SPACE_20),0,dp(Theme.SPACE_20),0);
+            Theme.applyRipple(btn,Theme.shape(a,Theme.PRIMARY_SOFT,Theme.TOUCH/2f),Theme.RIPPLE_ACCENT);
+            box.addView(btn,new LinearLayout.LayoutParams(-2,-2));
+        }
         return box;
     }
 
@@ -456,6 +675,45 @@ final class WordUi {
         int p=Theme.dp(c,14);e.setPadding(p,Theme.dp(c,12),p,Theme.dp(c,12));e.setMinHeight(Theme.dp(c,Theme.BUTTON_HEIGHT));e.setMinimumHeight(Theme.dp(c,Theme.BUTTON_HEIGHT));
         e.setBackground(Theme.fieldBackground(c,Theme.SURFACE));e.setLineSpacing(0,1.2f);
         return e;
+    }
+
+    /** Inline field error caption placed beneath an input (hidden until validation fails). */
+    static TextView fieldErrorView(Context c){
+        TextView t=new TextView(c);
+        Theme.style(t,Theme.T_CAPTION);
+        t.setTextColor(Theme.DANGER);
+        t.setPadding(Theme.dp(c,Theme.SPACE_4),Theme.dp(c,Theme.SPACE_6),Theme.dp(c,Theme.SPACE_4),0);
+        t.setVisibility(View.GONE);
+        t.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        return t;
+    }
+
+    /**
+     * Toggles inline error styling on a field (terracotta outline + caption + optional single shake).
+     * Preserves field padding across background swaps so the input never shifts height.
+     */
+    static void setFieldError(EditText field,TextView errorView,String message,boolean shake){
+        if(field==null)return;
+        boolean err=message!=null&&!message.trim().isEmpty();
+        int pl=field.getPaddingLeft(),pt=field.getPaddingTop(),pr=field.getPaddingRight(),pb=field.getPaddingBottom();
+        field.setBackground(err?Theme.fieldErrorBackground(field.getContext(),Theme.SURFACE):Theme.fieldBackground(field.getContext(),Theme.SURFACE));
+        field.setPadding(pl,pt,pr,pb);
+        if(errorView!=null){
+            if(err){
+                errorView.setText(message);
+                if(errorView.getVisibility()!=View.VISIBLE){
+                    errorView.setVisibility(View.VISIBLE);
+                    Motion.enter(errorView);
+                }
+            }else{
+                errorView.setText("");
+                errorView.setVisibility(View.GONE);
+            }
+        }
+        if(err&&shake){
+            Motion.shake(field);
+            Feedback.tick(field);
+        }
     }
 
     // ── Messages ──────────────────────────────────────────────────────────────

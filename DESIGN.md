@@ -30,6 +30,7 @@
 | `DANGER` terracotta | `#B0503A`（soft `#F6E8E3`） | 删除、已逾期、忘记 |
 | `WARN` | `#8A5F17`（soft `#F7EEDB`） | 权限缺失等需处理状态 |
 | `SCRIM` / `BADGE_SCRIM` | `#66141A18` / `#B31B2220` | Sheet 遮罩（32% 墨色） / 照片缩略图移除圆底 |
+| `SKELETON` / `SKELETON_STRONG` | `#ECEAE4` / `#E2DFD8` | 静态骨架灰块（正文行 / 词头与标签占位），无扫光 |
 | `NOTICE_BG` / `NOTICE_FG` | `#F21B2220` / `#F6F5F1` | Notice 暗墨胶囊底与纸色文字 |
 | `NOTICE_OK_ICON` / `NOTICE_ERR_ICON` | `#9FD3BF` / `#F2A28F` | Notice 成功与错误图标色 |
 
@@ -59,6 +60,7 @@
 | 输入框/分段轨道 `RADIUS_FIELD` | 12 | 14 |
 | chip `RADIUS_CHIP` | 10 | 12 |
 | Sheet 顶部 `RADIUS_SHEET` | 24 | 26（仅上方两角） |
+| 骨架占位条 `RADIUS_SKELETON` | — | 6（≤6dp 保持普通圆弧） |
 | 胶囊（Notice、标签栏选中丸） | 高度一半 | 保持胶囊语义，轮廓连续 |
 
 - **同心嵌套**：内半径 ≈ 外半径 − 内边距。已达标的例子：`Segmented` 轨道 14 − padding 3 = 滑块 11；标签栏选中丸与栏内边距同理；卡片内输入框按此公式取。
@@ -77,7 +79,7 @@
 
 | 零件 | 规则 | 本应用落点 |
 |---|---|---|
-| **骨架屏 Skeleton** | 整页/整卡在等待 → 按最终版式占位的浅灰块；只有一小块等待才用转圈/进度线。等待 <~200ms 不显示占位（防闪烁） | 本地数据加载是即时的，**不加骨架屏**。AI 等待（拍照识词、AI 整理、错题分析、情景短文、造句批改、翻译批改）用骨架词卡行 + 阶段文案（「正在识别 3 张照片…」），替代现行居中转圈+进度条；骨架出现延迟 200ms，减动效时静态灰块不扫光 |
+| **骨架屏 Skeleton** | 整页/整卡在等待 → 按最终版式占位的浅灰块；只有一小块等待才用转圈/进度线。等待 <~200ms 不显示占位（防闪烁） | 本地数据加载是即时的，**不加骨架屏**。AI 等待（拍照识词、AI 整理、错题分析、词根对比、情景短文、本轮复盘、造句批改、翻译出题与批改、例句生成、导图整理）统一经 `WordUi.DelayedShow`（`Theme.SKELETON_DELAY_MS = 200ms` 防闪烁）呈现与最终版式一致的静态灰块（`Theme.SKELETON` / `SKELETON_STRONG`，无扫光）+ live-region 阶段文案 + 取消/返回路径，减动效一致 |
 | **下拉刷新 Pull to Refresh** | 内容应自己更新，下拉只是补充，永不做唯一更新手段 | **不设下拉刷新**：数据全本地，首页/日历在 `onResume` 与日期变化时自动重算（现行 `renderAtScroll` 保滚动位）。禁止为「像个 App」硬加 `SwipeRefreshLayout` |
 | **标签页 Tabs** | 同一层级内并排切换的几组内容 | 页内分组用 `Segmented`（2–5 个短标签）：已完成筛选、复习方向、计划筛选。标签 >5 个或文字长 → 改 Sheet 选择或列表，不硬塞分段 |
 | **标签栏 Tab Bar** | 顶层板块主导航，必须常驻，用户靠它知道自己在哪 | `MainActivity` 外壳底部三页（主页/日历/我的）常驻，选中丸 + Medium 字重。模态流（复习、拼写、义项、例句、造句、翻译）是例外：全屏专注、✕ 退出，不显示标签栏 |
@@ -99,13 +101,13 @@
 | `pin(...)` / `pinPair(secondary, primary)` | 底部固定操作区，主操作始终可达；进入动画期间有防误触武装期（`Column.arm`），键盘弹起时跟随上移不被遮挡 |
 | `group()` + `item(...)` | iOS 式内嵌分组列表：行高 ≥56、发丝分隔、涟漪+按压缩放、› 指示。行是主要导航与设置载体 |
 | `switchRow(...)` | 开关行，标签+说明两行；开关自身的触感在按下时按目标状态判定（`Feedback.pressToggle`） |
-| `primaryButton` / `secondaryButton` / `tonalButton` / `ghostButton` / `dangerButton` | 52dp 高、Medium 16sp；图标可选且与文字同居中。禁用态 alpha 0.38 且不可点；加载态见 §5 |
+| `primaryButton` / `secondaryButton` / `tonalButton` / `ghostButton` / `dangerButton` | 52dp 高、Medium 16sp；图标可选且与文字同居中。禁用态 alpha 0.38 且不可点；异步加载态走 `WordUi.setLoading`（禁用 + alpha 0.62 + 进行中文案 + 自动恢复原标签与图标） |
 | `textButton` / `pill` / `quietPill` / `chip(...)` | 行内次级操作与小状态标签；chip 只表状态不承担主操作 |
 | `iconButton(...)` | 48dp 无边界圆形涟漪，必须有 contentDescription |
 | `banner(...)` | 需处理状态（权限未开等）：图标+一句话+可点动作，警告色软底 |
 | `empty(...)` | 空状态，见 §5 |
 | `segmented(...)` | 分段控件：轨道 `SUNK`、白滑块滑动（`Motion.slideX` 240ms）；总高 48dp（标签 42dp + 上下 3dp 轨道内边距）；选中切换有轻触感 |
-| `field(...)` / `input(...)` | 白底发丝描边，聚焦松绿 1.5dp 描边；错误态陶红描边+内联错误文案 |
+| `field(...)` / `input(...)` | 白底发丝描边，聚焦松绿 1.5dp 描边；错误态走 `WordUi.fieldErrorView` + `WordUi.setFieldError`（`Theme.fieldErrorBackground` 陶红描边 + 内联错误文案 + `Motion.shake`，改对即清） |
 | `toast` / `error` | 走 `Notice`，见 §5 |
 | `Sheet` | `title/message/content/item/choices/primary/secondary/danger/confirm/pick`；拖拽关闭见 §5 |
 | `StageDots` | 间隔进度/掌握度圆点，total ≤10（见 §5）；必须有 contentDescription「进度 X / N」 |

@@ -3,7 +3,9 @@ package com.example.reviewreminder;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
+import android.text.Editable;
 import android.text.InputType;
+import android.text.TextWatcher;
 import android.view.View;
 import android.widget.Button;
 import android.widget.CheckBox;
@@ -58,7 +60,7 @@ public final class VoiceSettingsActivity extends ScreenActivity {
         ui.section(ui.body,"我的克隆音色",null);
         JSONArray profiles=VoiceStore.profiles(this);
         if(profiles.length()==0){
-            ui.body.addView(ui.empty(R.drawable.ic_user_round,"还没有克隆音色","导入一段你有权使用的 MP3 或 WAV。参考音频只存在这台设备上，朗读时才会随请求发给 MiMo。",null,null));
+            ui.body.addView(ui.empty(R.drawable.ic_user_round,"还没有克隆音色","导入一段你有权使用的 MP3 或 WAV。参考音频只存在这台设备上，朗读时才会随请求发给 MiMo。","导入音频",v->pickAudio()),WordUi.lp());
         }else{
             LinearLayout list=ui.group();
             for(int i=0;i<profiles.length();i++){
@@ -69,9 +71,9 @@ public final class VoiceSettingsActivity extends ScreenActivity {
                 ui.item(list,R.drawable.ic_user_round,profile.optString("name"),profile.optString("mime")+(selected?" · 当前默认":""),null,true,v->profileActions(item));
             }
             ui.body.addView(list,WordUi.lp());
+            ui.gap(ui.body,Theme.SPACE_12);
+            ui.body.addView(ui.secondaryButton("添加克隆音色",v->pickAudio()));
         }
-        ui.gap(ui.body,Theme.SPACE_12);
-        ui.body.addView(ui.secondaryButton("添加克隆音色",v->pickAudio()));
         ui.note(ui.body,"仅导入你拥有使用授权的音频，Base64 后不超过 10 MB。MiMo 不会把这段音频保存成永久音色 ID。");
 
         ui.section(ui.body,"MiMo 语音服务",null);
@@ -185,14 +187,23 @@ public final class VoiceSettingsActivity extends ScreenActivity {
         LinearLayout form=ui.col();
         EditText name=ui.input("音色名称","");
         name.setSingleLine(true);
-        form.addView(name);
+        form.addView(name,WordUi.lp());
+        TextView nameErr=WordUi.fieldErrorView(this);
+        form.addView(nameErr,WordUi.lp());
+        name.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int st,int c,int a){}
+            public void onTextChanged(CharSequence s,int st,int b,int c){
+                if(nameErr.getVisibility()==View.VISIBLE&&s.toString().trim().length()>0)WordUi.setFieldError(name,nameErr,null,false);
+            }
+            public void afterTextChanged(Editable e){}
+        });
         CheckBox authorized=ui.check("我确认拥有此参考音频的使用与克隆授权",false);
         form.addView(authorized,WordUi.lp());
         new Sheet(this).title("添加克隆音色").message("只导入你有权使用的 MP3 或 WAV。").content(form)
             .secondary("取消",null)
             .primaryIf("导入",()->{
                 String value=name.getText().toString().trim();
-                if(value.isEmpty()){name.setError("请输入音色名称");name.requestFocus();return false;}
+                if(value.isEmpty()){WordUi.setFieldError(name,nameErr,"请输入音色名称",true);name.requestFocus();return false;}
                 if(!authorized.isChecked()){ui.toast("请先确认音频授权");return false;}
                 try{
                     String mime=getContentResolver().getType(uri);

@@ -34,6 +34,7 @@ public final class PlansActivity extends ScreenActivity {
     private boolean listView;
     private String searchQuery="";
     private LinearLayout listHost;
+    private EditText searchField;
     private HorizontalScrollView chipScroll;
     private TextView[] filterChips=new TextView[FILTER_LABELS.length];
 
@@ -101,17 +102,17 @@ public final class PlansActivity extends ScreenActivity {
         body.addView(summaryCard,ui.lpMargin(Theme.SPACE_4,Theme.SPACE_16));
 
         // Search input.
-        EditText search=WordUi.input(this,"搜索计划名称或单词…",searchQuery);
-        search.setSingleLine(true);
-        search.setMinHeight(dp(44));
-        search.setMinimumHeight(dp(44));
-        search.setPadding(dp(14),dp(8),dp(14),dp(8));
-        search.addTextChangedListener(new TextWatcher(){
+        searchField=WordUi.input(this,"搜索计划名称或单词…",searchQuery);
+        searchField.setSingleLine(true);
+        searchField.setMinHeight(dp(44));
+        searchField.setMinimumHeight(dp(44));
+        searchField.setPadding(dp(14),dp(8),dp(14),dp(8));
+        searchField.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int st,int c,int a){}
             public void onTextChanged(CharSequence s,int st,int b,int c){searchQuery=s.toString();refresh();}
             public void afterTextChanged(Editable s){}
         });
-        body.addView(search,ui.lpMargin(0,Theme.SPACE_12));
+        body.addView(searchField,ui.lpMargin(0,Theme.SPACE_12));
 
         // Filter chips strip (Paper & Ink style — no raw Android Spinner).
         chipScroll=new HorizontalScrollView(this);
@@ -181,8 +182,24 @@ public final class PlansActivity extends ScreenActivity {
         if(matched.isEmpty()){
             String title=tasks.length()==0?"还没有学习计划":(q.isEmpty()?"这个分类下还没有计划":"没有找到匹配的计划");
             String detail=tasks.length()==0?"通过拍照识词、粘贴词表或新建任务来建立你的第一本计划书。":"换一个分类或搜索关键词看看。";
-            listHost.addView(ui.empty(R.drawable.ic_book_open,title,detail,tasks.length()==0?"去录词":null,
-                tasks.length()==0?v->Motion.open(this,new Intent(this,ImportActivity.class)):null),WordUi.lp());
+            String actionLabel;
+            View.OnClickListener actionRun;
+            if(tasks.length()==0){
+                actionLabel="去录词";
+                actionRun=v->Motion.open(this,new Intent(this,ImportActivity.class));
+            }else if(!q.isEmpty()){
+                actionLabel="清空搜索";
+                actionRun=v->{
+                    searchQuery="";
+                    if(searchField!=null)searchField.setText("");
+                    Feedback.tick(v);
+                    refresh();
+                };
+            }else{
+                actionLabel="查看全部计划";
+                actionRun=v->{filter=0;Feedback.tick(v);refresh();};
+            }
+            listHost.addView(ui.empty(R.drawable.ic_book_open,title,detail,actionLabel,actionRun),WordUi.lp());
             return;
         }
 

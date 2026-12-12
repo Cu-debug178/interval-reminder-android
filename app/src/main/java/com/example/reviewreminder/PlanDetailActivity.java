@@ -65,7 +65,11 @@ public final class PlanDetailActivity extends ScreenActivity {
         JSONObject task=Store.find(this,id);
         if(task==null){
             ui.start("计划详情");
-            ui.body.addView(ui.empty(R.drawable.ic_book_open,"计划已不存在","可能已被删除。",null,null),WordUi.lp());
+            ui.body.addView(ui.empty(R.drawable.ic_book_open,"计划已不存在","可能已被删除。","返回全部计划",v->{
+                Intent intent=new Intent(this,PlansActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                Motion.replace(this,intent);
+            }),WordUi.lp());
             return;
         }
         String titleText=task.optString("title","未命名计划");
@@ -144,7 +148,8 @@ public final class PlanDetailActivity extends ScreenActivity {
         // Searchable & Category-Filterable Word Directory.
         ui.section(body,"单词目录",wordCount+" 词");
         if(wordCount==0){
-            body.addView(ui.type("这个计划还没有单词卡。",Theme.T_CALLOUT),WordUi.lp());
+            body.addView(ui.empty(R.drawable.ic_book_open,"这个计划还没有单词卡","现在是纯提醒计划；也可以补充单词卡用于复习和拼写。","添加单词卡",
+                v->Motion.open(this,new Intent(this,WordEditorActivity.class).putExtra("taskId",id))),WordUi.lp());
         }else{
             categoryBarHost=ui.col();
             body.addView(categoryBarHost,WordUi.lp());

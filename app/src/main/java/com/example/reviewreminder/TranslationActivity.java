@@ -1,6 +1,9 @@
 package com.example.reviewreminder;
 
 import android.os.Bundle;
+import android.text.Editable;
+import android.text.InputType;
+import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
@@ -25,7 +28,13 @@ public final class TranslationActivity extends ScreenActivity {
     private int position,gradingMode,directionIndex,countIndex=1,difficultyIndex=1;
     private Future<?> pending;
     private boolean generating,grading,active=true;
+    /** Bumped on cancel / screen switch so late callbacks from superseded AI jobs are ignored. */
+    private int aiGen;
+    private final WordUi.DelayedShow skeletonDelay=new WordUi.DelayedShow();
     private EditText answer,note;
+    private TextView answerErr,batchStage;
+    private LinearLayout genSkeletonHost,feedbackHost;
+    private Button generateBtn,gradeSingleBtn,gradeAllBtn;
     private SpeechManager speech;
 
     @Override public void onCreate(Bundle state){
@@ -53,8 +62,20 @@ public final class TranslationActivity extends ScreenActivity {
         super.onSaveInstanceState(out);
     }
 
+    private void resetPendingAi(){
+        aiGen++;
+        skeletonDelay.cancel();
+        AiClient.cancel(pending);
+        pending=null;
+        generating=false;
+        grading=false;
+        batchStage=null;
+    }
+
     private void showSetup(){
         saveCurrent();
+        resetPendingAi();
+        answer=null;note=null;answerErr=null;feedbackHost=null;gradeSingleBtn=null;gradeAllBtn=null;
         ui.start("AI 翻译训练");
         ui.body.addView(ui.type("已选 "+words.length()+" 个单词。题目生成后保存在本机 SQLite，节省模式可离线反复练习。",Theme.T_CALLOUT),WordUi.lp());
 
@@ -73,21 +94,17 @@ public final class TranslationActivity extends ScreenActivity {
         box.addView(ui.segmented(new String[]{"节省模式（自评）","AI 问答批改"},gradingMode,i->gradingMode=i),ui.lpMargin(Theme.SPACE_6,0));
         ui.body.addView(box,WordUi.lp());
 
-        Button generate=ui.primaryButton("生成小批量题目",null);
-        generate.setOnClickListener(v->{
-            if(generating)return;
-            if(!AiSettings.ready(this)){ui.error(AiSettings.notReadyMessage(this));return;}
-            generating=true;
-            WordUi.enable(generate,false);
-            generate.setText("正在生成…");
-            generate(generate);
-        });
-        ui.body.addView(generate,ui.lpMargin(Theme.SPACE_16,0));
+        generateBtn=ui.primaryButton("生成小批量题目",v->startGenerate());
+        ui.body.addView(generateBtn,ui.lpMargin(Theme.SPACE_16,0));
+
+        genSkeletonHost=ui.col();
+        genSkeletonHost.setVisibility(View.GONE);
+        ui.body.addView(genSkeletonHost,ui.lpMargin(Theme.SPACE_16,0));
 
         ui.section(ui.body,"历史题目","点击查看或再练");
         JSONArray all=TranslationStore.all(this);
         if(all.length()==0){
-            ui.body.addView(ui.type("暂无翻译练习记录",Theme.T_CALLOUT),WordUi.lp());
+            ui.body.addView(ui.empty(R.drawable.ic_file_text,"还没有翻译练习记录","在上方选好方向与难度后生成题目，题目会保存在本机以便反复练习。","生成小批量题目",v->startGenerate()),WordUi.lp());
         }else{
             LinearLayout list=ui.group();
             for(int i=all.length()-1;i>=0&&i>=all.length()-15;i--){
@@ -103,7 +120,50 @@ public final class TranslationActivity extends ScreenActivity {
         }
     }
 
-    private void generate(Button button){
+    private void startGenerate(){
+        if(generating)return;
+        if(!AiSettings.ready(this)){ui.error(AiSettings.notReadyMessage(this));return;}
+        generating=true;
+        final int gen=++aiGen;
+        final int amount=COUNTS[countIndex];
+        WordUi.setLoading(generateBtn,true,"正在生成…");
+        // Show final-layout static word/exercise skeleton rows only if generation exceeds 200ms.
+        skeletonDelay.schedule(()->{
+            if(gen!=aiGen||!generating||isFinishing()||!active||genSkeletonHost==null)return;
+            Motion.layout(ui.body);
+            genSkeletonHost.removeAllViews();
+            LinearLayout head=ui.row();
+            TextView stage=ui.type("正在生成 "+amount+" 道翻译练习…",Theme.T_CALLOUT);
+            stage.setTextColor(Theme.INK_2);
+            stage.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            head.addView(stage,WordUi.weight());
+            Button cancel=ui.textButton("取消",v->cancelGenerate());
+            cancel.setTextColor(Theme.INK_2);
+            cancel.setMinHeight(ui.dp(Theme.TOUCH));cancel.setMinimumHeight(ui.dp(Theme.TOUCH));
+            Theme.applyRipple(cancel,cancel.getBackground(),Theme.RIPPLE_LIGHT);
+            head.addView(cancel,new LinearLayout.LayoutParams(-2,-2));
+            genSkeletonHost.addView(head,WordUi.lp());
+            genSkeletonHost.addView(ui.skeletonWordCardGroup(Math.min(3,amount)),ui.lpMargin(Theme.SPACE_8,0));
+            genSkeletonHost.setVisibility(View.VISIBLE);
+            Motion.enter(genSkeletonHost);
+        });
+        generate(gen,amount);
+    }
+
+    private void cancelGenerate(){
+        if(!generating)return;
+        boolean wasShown=skeletonDelay.shown();
+        resetPendingAi();
+        if(wasShown&&genSkeletonHost!=null){
+            Motion.layout(ui.body);
+            genSkeletonHost.removeAllViews();
+            genSkeletonHost.setVisibility(View.GONE);
+        }
+        WordUi.setLoading(generateBtn,false,null,"生成小批量题目");
+        ui.toast("已取消生成");
+    }
+
+    private void generate(int gen,int amount){
         try{
             JSONArray targets=new JSONArray();
             int limit=Math.min(words.length(),20);
@@ -113,14 +173,19 @@ public final class TranslationActivity extends ScreenActivity {
             }
             String dir=directionIndex==0?"en_zh":"zh_en";
             String diff=DIFFICULTIES[difficultyIndex];
-            int amount=COUNTS[countIndex];
             final int chosenMode=gradingMode;
             pending=AiClient.chatJson(this,AiPrompts.systemTranslation(),AiPrompts.userTranslation(targets.toString(),amount,dir,diff),new AiClient.Callback(){
                 @Override public void onResult(JSONObject json){
+                    if(gen!=aiGen||isFinishing()||!active)return;
+                    boolean wasShown=skeletonDelay.shown();
+                    skeletonDelay.cancel();
                     generating=false;
-                    if(isFinishing()||!active)return;
-                    WordUi.enable(button,true);
-                    button.setText("生成小批量题目");
+                    pending=null;
+                    if(wasShown&&genSkeletonHost!=null){
+                        genSkeletonHost.removeAllViews();
+                        genSkeletonHost.setVisibility(View.GONE);
+                    }
+                    WordUi.setLoading(generateBtn,false,null,"生成小批量题目");
                     try{
                         JSONArray items=json.optJSONArray("items");
                         if(items==null||items.length()==0)throw new IllegalStateException("模型没有返回有效题目");
@@ -138,18 +203,33 @@ public final class TranslationActivity extends ScreenActivity {
                     }catch(Exception e){ui.error(e.getMessage());}
                 }
                 @Override public void onError(String message){
+                    if(gen!=aiGen||isFinishing()||!active)return;
+                    boolean wasShown=skeletonDelay.shown();
+                    skeletonDelay.cancel();
                     generating=false;
-                    if(isFinishing()||!active)return;
-                    WordUi.enable(button,true);
-                    button.setText("重试生成");
+                    pending=null;
+                    if(wasShown&&genSkeletonHost!=null){
+                        Motion.layout(ui.body);
+                        genSkeletonHost.removeAllViews();
+                        genSkeletonHost.setVisibility(View.GONE);
+                    }
+                    WordUi.setLoading(generateBtn,false,null,"重试生成");
                     ui.error(message+"；已有题目和答案未改动");
                 }
             });
-        }catch(Exception e){generating=false;WordUi.enable(button,true);button.setText("生成小批量题目");ui.error(e.getMessage());}
+        }catch(Exception e){
+            skeletonDelay.cancel();
+            generating=false;
+            pending=null;
+            WordUi.setLoading(generateBtn,false,null,"生成小批量题目");
+            ui.error(e.getMessage());
+        }
     }
 
     private void showExercise(){
         if(current.length()==0){showSetup();return;}
+        resetPendingAi();
+        genSkeletonHost=null;generateBtn=null;
         position=Math.max(0,Math.min(position,current.length()-1));
         note=null;
         JSONObject exercise=current.optJSONObject(position);
@@ -186,37 +266,51 @@ public final class TranslationActivity extends ScreenActivity {
         card.addView(promptRow,WordUi.lp());
         ui.body.addView(card,ui.lpMargin(0,Theme.SPACE_16));
 
-        answer=ui.field("你的翻译",exercise.optString("userAnswer"),4);
-        ui.body.addView(ui.primaryButton(gradingMode==0?"保存并查看参考答案":"保存并 AI 批改本题",v->{
+        TextView ansLabel=ui.type("你的翻译",Theme.T_CALLOUT);
+        ansLabel.setTypeface(Theme.MEDIUM);
+        ansLabel.setTextColor(Theme.INK_2);
+        ansLabel.setPadding(ui.dp(Theme.SPACE_4),0,0,0);
+        ui.body.addView(ansLabel);
+        ui.gap(ui.body,Theme.SPACE_6);
+        answer=ui.input("",exercise.optString("userAnswer"));
+        answer.setMinLines(4);
+        answer.setMaxLines(6);
+        answer.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        answer.setGravity(Gravity.TOP|Gravity.START);
+        ui.body.addView(answer,WordUi.lp());
+        answerErr=WordUi.fieldErrorView(this);
+        ui.body.addView(answerErr,WordUi.lp());
+        answer.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int st,int c,int a){}
+            public void onTextChanged(CharSequence s,int st,int b,int c){
+                if(answerErr!=null&&answerErr.getVisibility()==View.VISIBLE&&s.toString().trim().length()>0){
+                    WordUi.setFieldError(answer,answerErr,null,false);
+                }
+            }
+            public void afterTextChanged(Editable e){}
+        });
+        ui.gap(ui.body,Theme.SPACE_16);
+
+        gradeSingleBtn=ui.primaryButton(gradingMode==0?"保存并查看参考答案":"保存并 AI 批改本题",v->{
             saveCurrent();
             if(gradingMode==0)showReference(exercise);
-            else gradeSingle(exercise);
-        }),WordUi.lp());
+            else gradeSingle(exercise,englishText);
+        });
+        ui.body.addView(gradeSingleBtn,WordUi.lp());
 
+        gradeAllBtn=null;
         if(gradingMode==1&&current.length()>1){
-            ui.body.addView(ui.tonalButton("一键 AI 批改全部已答题目",R.drawable.ic_sparkles,v->{
+            gradeAllBtn=ui.tonalButton("一键 AI 批改全部已答题目",R.drawable.ic_sparkles,v->{
                 saveCurrent();
-                gradeAllAnswered();
-            }),ui.lpMargin(Theme.SPACE_8,0));
+                gradeAllAnswered(exercise,englishText);
+            });
+            ui.body.addView(gradeAllBtn,ui.lpMargin(Theme.SPACE_8,0));
         }
 
-        // Reference / AI feedback card with speaker icon for English reference (PRD VO-04).
-        boolean showRef=!exercise.optString("aiFeedback").isEmpty()||exercise.optBoolean("referenceViewed")||!exercise.optString("selfRating").isEmpty();
-        if(showRef){
-            LinearLayout refCard=ui.card();
-            LinearLayout refHead=ui.row();
-            refHead.addView(ui.type(!exercise.optString("aiFeedback").isEmpty()?"AI 批改反馈":"参考译文",Theme.T_OVERLINE),WordUi.weight());
-            ImageButton refSpeak=ui.iconButton(R.drawable.ic_volume_2,"朗读参考英文",v->speech.speak(englishText,"translation_answer"));
-            refHead.addView(refSpeak,new LinearLayout.LayoutParams(ui.dp(40),ui.dp(40)));
-            refCard.addView(refHead,WordUi.lp());
-            String content=!exercise.optString("aiFeedback").isEmpty()
-                ?exercise.optString("aiFeedback")+"\n\n"+referenceText(exercise)
-                :referenceText(exercise);
-            TextView refBody=ui.type(content,Theme.T_BODY);
-            refBody.setTextIsSelectable(true);
-            refCard.addView(refBody,ui.lpMargin(Theme.SPACE_6,0));
-            ui.body.addView(refCard,ui.lpMargin(Theme.SPACE_12,0));
-        }
+        // Dedicated feedback container so skeleton card swaps into final feedback card without jump.
+        feedbackHost=ui.col();
+        ui.body.addView(feedbackHost,ui.lpMargin(Theme.SPACE_12,0));
+        renderFeedbackCard(exercise,englishText);
 
         if(gradingMode==0){
             ui.gap(ui.body,Theme.SPACE_12);
@@ -274,15 +368,76 @@ public final class TranslationActivity extends ScreenActivity {
         return "参考答案："+exercise.optString("reference")+(exercise.optString("explanation").isEmpty()?"":"\n"+exercise.optString("explanation"));
     }
 
-    private void gradeSingle(JSONObject exercise){
+    private void renderFeedbackCard(JSONObject exercise,String englishText){
+        if(feedbackHost==null)return;
+        feedbackHost.removeAllViews();
+        boolean showRef=!exercise.optString("aiFeedback").isEmpty()||exercise.optBoolean("referenceViewed")||!exercise.optString("selfRating").isEmpty();
+        if(!showRef){feedbackHost.setVisibility(View.GONE);return;}
+        LinearLayout refCard=ui.card();
+        LinearLayout refHead=ui.row();
+        refHead.addView(ui.type(!exercise.optString("aiFeedback").isEmpty()?"AI 批改反馈":"参考译文",Theme.T_OVERLINE),WordUi.weight());
+        ImageButton refSpeak=ui.iconButton(R.drawable.ic_volume_2,"朗读参考英文",v->speech.speak(englishText,"translation_answer"));
+        refHead.addView(refSpeak,new LinearLayout.LayoutParams(ui.dp(40),ui.dp(40)));
+        refCard.addView(refHead,WordUi.lp());
+        String content=!exercise.optString("aiFeedback").isEmpty()
+            ?exercise.optString("aiFeedback")+"\n\n"+referenceText(exercise)
+            :referenceText(exercise);
+        TextView refBody=ui.type(content,Theme.T_BODY);
+        refBody.setTextIsSelectable(true);
+        refCard.addView(refBody,ui.lpMargin(Theme.SPACE_6,0));
+        feedbackHost.addView(refCard,WordUi.lp());
+        feedbackHost.setVisibility(View.VISIBLE);
+    }
+
+    private void restoreGradeButtons(){
+        WordUi.setLoading(gradeSingleBtn,false);
+        WordUi.setLoading(gradeAllBtn,false);
+        if(gradeSingleBtn!=null)WordUi.enable(gradeSingleBtn,true);
+        if(gradeAllBtn!=null)WordUi.enable(gradeAllBtn,true);
+    }
+
+    private void cancelGrading(JSONObject exercise,String englishText){
+        if(!grading)return;
+        boolean wasShown=skeletonDelay.shown();
+        resetPendingAi();
+        restoreGradeButtons();
+        if(wasShown&&feedbackHost!=null){
+            Motion.layout(ui.body);
+            renderFeedbackCard(exercise,englishText);
+        }
+        ui.toast("已取消批改，你的答案已保留");
+    }
+
+    private void gradeSingle(JSONObject exercise,String englishText){
         String value=answer.getText().toString().trim();
-        if(value.isEmpty()){answer.setError("请先写下你的翻译");return;}
-        if(grading){ui.toast("正在批改，请稍候");return;}
-        grading=true;ui.toast("正在 AI 批改…");
+        if(value.isEmpty()){
+            Motion.layout(ui.body);
+            WordUi.setFieldError(answer,answerErr,"请先写下你的翻译",true);
+            answer.requestFocus();
+            return;
+        }
+        if(grading)return;
+        if(!AiSettings.ready(this)){ui.error(AiSettings.notReadyMessage(this));return;}
+        grading=true;
+        final int gen=++aiGen;
+        WordUi.setLoading(gradeSingleBtn,true,"批改中…");
+        if(gradeAllBtn!=null)WordUi.enable(gradeAllBtn,false);
+        skeletonDelay.schedule(()->{
+            if(gen!=aiGen||!grading||!active||isFinishing()||feedbackHost==null)return;
+            Motion.layout(ui.body);
+            feedbackHost.removeAllViews();
+            WordUi.SkeletonView sk=ui.skeletonGradeCard("AI 正在批改本题…",()->cancelGrading(exercise,englishText));
+            feedbackHost.addView(sk.root,WordUi.lp());
+            feedbackHost.setVisibility(View.VISIBLE);
+            Motion.enter(sk.root);
+        });
         pending=AiClient.chatJson(this,AiPrompts.systemTranslationGrade(),AiPrompts.userTranslationGrade(exercise.optString("direction"),exercise.optString("prompt"),exercise.optString("reference"),value),new AiClient.Callback(){
             @Override public void onResult(JSONObject json){
-                if(!active||isFinishing())return;
+                if(gen!=aiGen||!active||isFinishing())return;
+                skeletonDelay.cancel();
                 grading=false;
+                pending=null;
+                restoreGradeButtons();
                 try{
                     String text=formatGrade(json);
                     exercise.put("aiFeedback",text);
@@ -291,16 +446,24 @@ public final class TranslationActivity extends ScreenActivity {
                 }catch(Exception e){ui.error(e.getMessage());}
             }
             @Override public void onError(String message){
-                if(!active||isFinishing())return;
+                if(gen!=aiGen||!active||isFinishing())return;
+                boolean wasShown=skeletonDelay.shown();
+                skeletonDelay.cancel();
                 grading=false;
+                pending=null;
+                restoreGradeButtons();
+                if(wasShown&&feedbackHost!=null){
+                    Motion.layout(ui.body);
+                    renderFeedbackCard(exercise,englishText);
+                }
                 ui.error(message+"；你的答案已保留，可重试");
             }
         });
     }
 
     /** Sequential on-demand batch grading of all answered but ungraded questions (PRD AI-02). */
-    private void gradeAllAnswered(){
-        if(grading){ui.toast("正在批改，请稍候");return;}
+    private void gradeAllAnswered(JSONObject exercise,String englishText){
+        if(grading)return;
         if(!AiSettings.ready(this)){ui.error(AiSettings.notReadyMessage(this));return;}
         java.util.ArrayList<JSONObject> todo=new java.util.ArrayList<>();
         for(int i=0;i<current.length();i++){
@@ -309,35 +472,75 @@ public final class TranslationActivity extends ScreenActivity {
         }
         if(todo.isEmpty()){ui.toast("没有待批改的已答题目");return;}
         grading=true;
-        ui.toast("开始逐题 AI 批改（共 "+todo.size()+" 题）…");
-        gradeNextInBatch(todo,0,0);
+        final int gen=++aiGen;
+        final String[] liveStage={"正在逐题 AI 批改（第 1 / "+todo.size()+" 题）…"};
+        WordUi.setLoading(gradeAllBtn,true,"批改中 (1/"+todo.size()+")…");
+        if(gradeSingleBtn!=null)WordUi.enable(gradeSingleBtn,false);
+        skeletonDelay.schedule(()->{
+            if(gen!=aiGen||!grading||!active||isFinishing()||feedbackHost==null)return;
+            Motion.layout(ui.body);
+            feedbackHost.removeAllViews();
+            WordUi.SkeletonView sk=ui.skeletonGradeCard(liveStage[0],()->cancelGrading(exercise,englishText));
+            batchStage=sk.stage;
+            feedbackHost.addView(sk.root,WordUi.lp());
+            feedbackHost.setVisibility(View.VISIBLE);
+            Motion.enter(sk.root);
+        });
+        gradeNextInBatch(gen,todo,0,0,liveStage,exercise,englishText);
     }
 
-    private void gradeNextInBatch(java.util.List<JSONObject> todo,int idx,int doneCount){
-        if(!active||isFinishing()){grading=false;return;}
+    private void gradeNextInBatch(int gen,java.util.List<JSONObject> todo,int idx,int doneCount,String[] liveStage,JSONObject currentExercise,String englishText){
+        if(gen!=aiGen||!active||isFinishing()){grading=false;return;}
         if(idx>=todo.size()){
+            skeletonDelay.cancel();
             grading=false;
+            pending=null;
+            batchStage=null;
+            restoreGradeButtons();
             ui.toast("批量批改完成（"+doneCount+"/"+todo.size()+" 题）");
             showExercise();
             return;
         }
+        String stageText="正在逐题 AI 批改（第 "+(idx+1)+" / "+todo.size()+" 题）…";
+        liveStage[0]=stageText;
+        if(gradeAllBtn!=null)WordUi.setLoading(gradeAllBtn,true,"批改中 ("+(idx+1)+"/"+todo.size()+")…");
+        if(batchStage!=null)batchStage.setText(stageText);
         JSONObject ex=todo.get(idx);
         pending=AiClient.chatJson(this,AiPrompts.systemTranslationGrade(),AiPrompts.userTranslationGrade(ex.optString("direction"),ex.optString("prompt"),ex.optString("reference"),ex.optString("userAnswer").trim()),new AiClient.Callback(){
             @Override public void onResult(JSONObject json){
-                if(!active||isFinishing()){grading=false;return;}
+                if(gen!=aiGen||!active||isFinishing()){grading=false;return;}
                 try{
                     ex.put("aiFeedback",formatGrade(json));
                     TranslationStore.update(TranslationActivity.this,ex);
-                    gradeNextInBatch(todo,idx+1,doneCount+1);
+                    gradeNextInBatch(gen,todo,idx+1,doneCount+1,liveStage,currentExercise,englishText);
                 }catch(Exception e){
-                    grading=false;ui.error(e.getMessage());showExercise();
+                    skeletonDelay.cancel();
+                    grading=false;
+                    pending=null;
+                    batchStage=null;
+                    restoreGradeButtons();
+                    ui.error(e.getMessage());
+                    showExercise();
                 }
             }
             @Override public void onError(String message){
+                if(gen!=aiGen||!active||isFinishing())return;
+                boolean wasShown=skeletonDelay.shown();
+                skeletonDelay.cancel();
                 grading=false;
-                if(!active||isFinishing())return;
-                ui.error("第 "+(idx+1)+" 题批改失败："+message+"；已完成 "+doneCount+" 题，其余答案已保留");
-                showExercise();
+                pending=null;
+                batchStage=null;
+                restoreGradeButtons();
+                if(doneCount>0){
+                    ui.error("第 "+(idx+1)+" 题批改失败："+message+"；已完成 "+doneCount+" 题，其余答案已保留");
+                    showExercise();
+                }else{
+                    if(wasShown&&feedbackHost!=null){
+                        Motion.layout(ui.body);
+                        renderFeedbackCard(currentExercise,englishText);
+                    }
+                    ui.error("第 "+(idx+1)+" 题批改失败："+message+"；其余答案已保留");
+                }
             }
         });
     }
@@ -377,5 +580,5 @@ public final class TranslationActivity extends ScreenActivity {
         else super.onBackPressed();
     }
     @Override protected void onPause(){saveCurrent();speech.stop();super.onPause();}
-    @Override protected void onDestroy(){active=false;AiClient.cancel(pending);speech.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){active=false;resetPendingAi();speech.shutdown();super.onDestroy();}
 }

@@ -50,6 +50,9 @@ public final class RelationActivity extends ScreenActivity {
     private String previewTitle="";
     private Future<?> pending;
     private boolean busy;
+    private int aiGen;
+    private final WordUi.DelayedShow skeletonDelay=new WordUi.DelayedShow();
+    private Button aiActionButton;
     private WordMapView activeMap;
 
     @Override public void onCreate(Bundle state){
@@ -160,6 +163,7 @@ public final class RelationActivity extends ScreenActivity {
 
     private void show(){
         activeMap=null;
+        aiActionButton=null;
         if(draftPreview&&previewGraph!=null)showDraftPreview();
         else if(groupId!=null&&!groupId.isEmpty())showGroup();
         else if(wordId!=null&&!wordId.isEmpty())showWord();
@@ -185,12 +189,14 @@ public final class RelationActivity extends ScreenActivity {
         lp1.rightMargin=ui.dp(Theme.SPACE_8);
         actions.addView(newMap,lp1);
         Button aiMap=ui.secondaryButton("AI 整理词组",R.drawable.ic_sparkles,v->pickTaskForAiOrganize());
+        aiActionButton=aiMap;
+        if(busy)WordUi.setLoading(aiMap,true,"整理中…");
         actions.addView(aiMap,new LinearLayout.LayoutParams(0,ui.dp(46),1));
         ui.body.addView(actions,ui.lpMargin(Theme.SPACE_4,Theme.SPACE_8));
 
         if(groupCount==0&&linkCount==0){
             ui.gap(ui.body,Theme.SPACE_8);
-            ui.body.addView(ui.empty(R.drawable.ic_layers,"还没有词汇关系","用中心主题把近义、派生(扩)、同根、反义或形近词串成思维导图。拍照录词时也会自动识别教材导图。",null,null),WordUi.lp());
+            ui.body.addView(ui.empty(R.drawable.ic_layers,"还没有词汇关系","用中心主题把近义、派生(扩)、同根、反义或形近词串成思维导图。拍照录词时也会自动识别教材导图。","新建主题图",v->createGroup(false)),WordUi.lp());
             return;
         }
 
@@ -240,12 +246,11 @@ public final class RelationActivity extends ScreenActivity {
                 ui.item(list,0,a+"  —"+badge+"—  "+b,WordGraph.kindLabel(link.optString("kind"))+(link.optString("note").isEmpty()||link.optString("note").equals(badge)?"":" · "+link.optString("note")),null,true,v->openWord(focus));
             }
             if(shown==0){
-                TextView empty=ui.type("这个分类下还没有连线",Theme.T_CALLOUT);
-                empty.setPadding(ui.dp(16),ui.dp(16),ui.dp(16),ui.dp(16));
-                list.addView(empty);
+                ui.body.addView(ui.empty(R.drawable.ic_layers,"这个分类下还没有连线","可以切回全部连线查看，或点开任意单词添加该类型关联。","查看全部连线",v->{overviewKindFilter=0;Feedback.tick(v);showOverview();}),WordUi.lp());
+            }else{
+                ui.body.addView(list,WordUi.lp());
+                if(linkCount>50)ui.note(ui.body,"还有更多连线，点击任意单词或关联图即可查看完整图谱。");
             }
-            ui.body.addView(list,WordUi.lp());
-            if(linkCount>50)ui.note(ui.body,"还有更多连线，点击任意单词或关联图即可查看完整图谱。");
         }
     }
 
@@ -348,7 +353,11 @@ public final class RelationActivity extends ScreenActivity {
 
         JSONArray meta=WordGraph.memberMetaOf(graph,groupId);
         if(meta.length()==0){
-            ui.body.addView(ui.empty(R.drawable.ic_layers,"这组词汇关系还没有词","把已经学过的词加进来，或直接创建核心分支。",null,null));
+            boolean hasWords=catalog.length()>0;
+            ui.body.addView(ui.empty(R.drawable.ic_layers,"这组词汇关系还没有词",
+                hasWords?"把已经学过的词加进来，或直接创建核心分支。":"词表里还没有已保存的单词，先去录入新词再添加到这里。",
+                hasWords?"添加分支词":"去录词",
+                hasWords?v->pickMember(true):v->Motion.open(this,new Intent(this,ImportActivity.class))),WordUi.lp());
         }else{
             LinearLayout list=ui.group();
             for(int i=0;i<meta.length();i++){
@@ -402,7 +411,10 @@ public final class RelationActivity extends ScreenActivity {
 
         if(related.length()==0&&groups.length()==0){
             ui.gap(ui.body,Theme.SPACE_20);
-            ui.body.addView(ui.empty(R.drawable.ic_layers,"还没有相关词","可以连上近义词、扩展派生词(扩)、同根词、反义词或形近词，也可以把它放进主题归纳。",null,null));
+            boolean hasOthers=othersExcept(wordId).length()>0;
+            ui.body.addView(ui.empty(R.drawable.ic_layers,"还没有相关词","可以连上近义词、扩展派生词(扩)、同根词、反义词或形近词，也可以把它放进主题归纳。",
+                hasOthers?"添加相关词":"归入主题归纳",
+                hasOthers?v->addLinkFrom(wordId,english):v->addToGroup()),WordUi.lp());
         }else{
             for(int k=0;k<WordGraph.KINDS.length;k++){
                 addKind(related,WordGraph.KINDS[k],WordGraph.KIND_LABELS[k]);
@@ -654,6 +666,8 @@ public final class RelationActivity extends ScreenActivity {
                 Button aiOrg=ui.primaryButton("AI 整理导图",v->{if(task!=null)aiOrganizeTask(task);});
                 aiOrg.setMinHeight(btnH);aiOrg.setMinimumHeight(btnH);
                 aiOrg.setPadding(ui.dp(16),0,ui.dp(16),0);
+                aiActionButton=aiOrg;
+                if(busy)WordUi.setLoading(aiOrg,true,"整理中…");
                 dock.addView(aiOrg,new LinearLayout.LayoutParams(-2,btnH));
             }
         }
@@ -947,11 +961,38 @@ public final class RelationActivity extends ScreenActivity {
             if(!w.optString("chinese").isEmpty())sb.append(" — ").append(w.optString("chinese"));
         }
         busy=true;
-        ui.toast("AI 正在把「"+task.optString("title")+"」整理成关联图…");
-        pending=AiClient.chatJson(this,AiPrompts.systemOrganizeMindMap(),AiPrompts.userOrganizeMindMap(task.optString("title"),sb.toString()),new AiClient.Callback(){
-            @Override public void onResult(JSONObject json){
+        final int gen=++aiGen;
+        WordUi.setLoading(aiActionButton,true,"整理中…");
+        final Sheet[] sheet={null};
+        final Future<?>[] req={null};
+        // Delay 200ms before opening the static skeleton sheet so fast/immediate errors never flash.
+        skeletonDelay.schedule(()->{
+            if(gen!=aiGen||!busy||isFinishing()||isDestroyed())return;
+            LinearLayout box=ui.col();
+            TextView stage=ui.type("正在把「"+task.optString("title")+"」整理成思维导图…",Theme.T_CALLOUT);
+            stage.setTextColor(Theme.INK_2);
+            stage.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            box.addView(stage,WordUi.lp());
+            box.addView(ui.skeletonWordCardGroup(3),ui.lpMargin(Theme.SPACE_12,0));
+            Sheet s=new Sheet(this).title("AI 整理词汇关系").content(box).secondary("取消",null);
+            s.onDismiss(()->{
+                if(gen!=aiGen)return;
+                aiGen++;
+                AiClient.cancel(req[0]);
+                pending=null;
                 busy=false;
-                if(isFinishing()||isDestroyed())return;
+                WordUi.setLoading(aiActionButton,false);
+            });
+            sheet[0]=s.show();
+        });
+        req[0]=AiClient.chatJson(this,AiPrompts.systemOrganizeMindMap(),AiPrompts.userOrganizeMindMap(task.optString("title"),sb.toString()),new AiClient.Callback(){
+            @Override public void onResult(JSONObject json){
+                if(gen!=aiGen||isFinishing()||isDestroyed())return;
+                skeletonDelay.cancel();
+                busy=false;
+                pending=null;
+                WordUi.setLoading(aiActionButton,false);
+                if(sheet[0]!=null&&sheet[0].isShowing()){sheet[0].onDismiss(null);sheet[0].dismiss();}
                 try{
                     JSONArray g=json.optJSONArray("groups"),l=json.optJSONArray("links");
                     int[] counts=WordRelations.applyImported(RelationActivity.this,words,g,l);
@@ -966,8 +1007,16 @@ public final class RelationActivity extends ScreenActivity {
                     show();
                 }catch(Exception e){ui.error(message(e));}
             }
-            @Override public void onError(String message){busy=false;if(!isFinishing())ui.error(message);}
+            @Override public void onError(String message){
+                if(gen!=aiGen||isFinishing()||isDestroyed())return;
+                skeletonDelay.cancel();
+                busy=false;
+                pending=null;
+                WordUi.setLoading(aiActionButton,false);
+                presentAiError(sheet[0],message,()->aiOrganizeTask(task));
+            }
         });
+        pending=req[0];
     }
 
     // ── Local & AI Suggestions for Single Word ────────────────────────────────
@@ -995,17 +1044,62 @@ public final class RelationActivity extends ScreenActivity {
             if(!card.optString("chinese").isEmpty())catalog.append(" / ").append(card.optString("chinese"));
         }
         busy=true;
-        ui.toast("正在根据已有单词建议关联…");
-        pending=AiClient.chatJson(this,AiPrompts.systemRelations(),AiPrompts.userRelations(english,chinese,catalog.toString()),new AiClient.Callback(){
-            @Override public void onResult(JSONObject json){
+        final int gen=++aiGen;
+        final Sheet[] sheet={null};
+        final Future<?>[] req={null};
+        skeletonDelay.schedule(()->{
+            if(gen!=aiGen||!busy||isFinishing()||isDestroyed())return;
+            WordUi.SkeletonView sk=ui.skeletonSheetContent("正在为「"+english+"」查找相关词…",3,false);
+            Sheet s=new Sheet(this).title("AI 建议关联").content(sk.root).secondary("取消",null);
+            s.onDismiss(()->{
+                if(gen!=aiGen)return;
+                aiGen++;
+                AiClient.cancel(req[0]);
+                pending=null;
                 busy=false;
+            });
+            sheet[0]=s.show();
+        });
+        req[0]=AiClient.chatJson(this,AiPrompts.systemRelations(),AiPrompts.userRelations(english,chinese,catalog.toString()),new AiClient.Callback(){
+            @Override public void onResult(JSONObject json){
+                if(gen!=aiGen||isFinishing()||isDestroyed())return;
+                skeletonDelay.cancel();
+                busy=false;
+                pending=null;
+                if(sheet[0]!=null&&sheet[0].isShowing()){sheet[0].onDismiss(null);sheet[0].dismiss();}
                 JSONArray links=json.optJSONArray("links");
                 JSONArray matched=matchSuggestions(links);
                 if(matched.length()==0){ui.toast("没有可加入现有词表的建议");return;}
                 confirmSuggestions("AI 建议的关联",matched);
             }
-            @Override public void onError(String message){busy=false;ui.error(message);}
+            @Override public void onError(String message){
+                if(gen!=aiGen||isFinishing()||isDestroyed())return;
+                skeletonDelay.cancel();
+                busy=false;
+                pending=null;
+                presentAiError(sheet[0],message,()->suggestAi());
+            }
         });
+        pending=req[0];
+    }
+
+    private void presentAiError(Sheet sheet,String message,Runnable retry){
+        String copy=message==null||message.isEmpty()?"AI 请求失败":message;
+        if(sheet!=null&&sheet.isShowing()){
+            sheet.onDismiss(null);
+            LinearLayout box=ui.col();
+            TextView err=ui.type(copy,Theme.T_CALLOUT);
+            err.setTextColor(Theme.DANGER);
+            box.addView(err,WordUi.lp());
+            if(retry!=null){
+                box.addView(ui.tonalButton("重试",R.drawable.ic_rotate_cw,v->{sheet.dismiss();retry.run();}),ui.lpMargin(Theme.SPACE_16,0));
+            }
+            Motion.layout(sheet.body);
+            sheet.clearContent().content(box);
+            if(sheet.secondaryButton()!=null)sheet.secondaryButton().setText("关闭");
+            return;
+        }
+        ui.error(copy);
     }
 
     private JSONArray matchSuggestions(JSONArray links){
@@ -1159,5 +1253,5 @@ public final class RelationActivity extends ScreenActivity {
     private static String message(Exception e){String value=e.getMessage();return value==null||value.trim().isEmpty()?"没有完成":value;}
 
     @Override protected void onPause(){if(speech!=null)speech.stop();super.onPause();}
-    @Override protected void onDestroy(){AiClient.cancel(pending);if(speech!=null)speech.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){aiGen++;skeletonDelay.cancel();AiClient.cancel(pending);if(speech!=null)speech.shutdown();super.onDestroy();}
 }
