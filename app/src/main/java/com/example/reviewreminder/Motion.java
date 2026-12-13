@@ -203,6 +203,23 @@ final class Motion {
         v.animate().alpha(0f).translationY(dy).setStartDelay(0).setDuration(durationMs).setInterpolator(EASE_IN).withEndAction(end).start();
     }
 
+    /** Gentle opacity fade-in (e.g. async photo thumbnail decode); instant under reduced motion. */
+    static void fadeIn(View v){
+        if(v==null)return;
+        v.animate().cancel();
+        if(!enabled(v.getContext())){v.setAlpha(1f);return;}
+        v.setAlpha(0f);
+        v.animate().alpha(1f).setStartDelay(0).setDuration(Theme.ENTER_MS-60).setInterpolator(EASE_OUT).withEndAction(null).start();
+    }
+
+    /** Softens an unselected option row to targetAlpha after an answer is chosen. */
+    static void dim(View v,float targetAlpha){
+        if(v==null)return;
+        v.animate().cancel();
+        if(!enabled(v.getContext())){v.setAlpha(targetAlpha);return;}
+        v.animate().alpha(targetAlpha).setStartDelay(0).setDuration(Theme.ENTER_MS).setInterpolator(EASE).withEndAction(null).start();
+    }
+
     /** Slides a thumb or indicator horizontally to targetX; jumps immediately under reduced motion. */
     static void slideX(View v,float targetX,boolean animate){
         if(v==null)return;
@@ -225,11 +242,45 @@ final class Motion {
         anim.start();
     }
 
-    /** Animated bounds/fade for in-place layout changes (expand, collapse, insert, remove). */
-    static void layout(ViewGroup parent){if(enabled(parent.getContext())){TransitionSet t=new TransitionSet().setOrdering(TransitionSet.ORDERING_TOGETHER).addTransition(new ChangeBounds()).addTransition(new Fade());t.setDuration(Theme.ENTER_MS-20).setInterpolator(EASE);TransitionManager.beginDelayedTransition(parent,t);}}
+    /**
+     * Animated bounds/fade for small-subtree layout changes (expand, collapse, row insert/remove).
+     * Never target a full-page scroll container: Android TransitionManager smoothly interrupts
+     * an in-flight transition on the same subtree, and reduced-motion calls endTransitions to
+     * guarantee zero lingering state.
+     */
+    static void layout(ViewGroup parent){
+        if(parent==null)return;
+        if(!enabled(parent.getContext())){TransitionManager.endTransitions(parent);return;}
+        TransitionSet t=new TransitionSet().setOrdering(TransitionSet.ORDERING_TOGETHER).addTransition(new ChangeBounds()).addTransition(new Fade());
+        t.setDuration(Theme.ENTER_MS-20).setInterpolator(EASE);
+        TransitionManager.beginDelayedTransition(parent,t);
+    }
 
-    /** Rotates a chevron to show expanded/collapsed state. */
-    static void rotate(View v,float degrees){if(enabled(v.getContext()))v.animate().rotation(degrees).setStartDelay(0).setDuration(Theme.ENTER_MS).setInterpolator(EASE).start();else v.setRotation(degrees);}
+    /** Rotates a chevron to show expanded/collapsed state; interrupts cleanly from current angle. */
+    static void rotate(View v,float degrees){
+        if(v==null)return;
+        v.animate().cancel();
+        if(enabled(v.getContext()))v.animate().rotation(degrees).setStartDelay(0).setDuration(Theme.ENTER_MS).setInterpolator(EASE).withEndAction(null).start();
+        else v.setRotation(degrees);
+    }
+
+    /**
+     * Bottom navigation selected-pill reveal/hide: starts at scaleX 0.95 (never from 0) with
+     * asymmetric timing (enter 240ms EASE_OUT, leave 120ms EASE_IN) and immediate reduced-motion snap.
+     */
+    static void navPill(View pill,boolean on,boolean animate){
+        if(pill==null)return;
+        pill.animate().cancel();
+        boolean motion=animate&&enabled(pill.getContext());
+        if(on){
+            if(motion&&pill.getAlpha()<1f){
+                pill.setScaleX(.95f);pill.setAlpha(0f);
+                pill.animate().alpha(1f).scaleX(1f).setStartDelay(0).setDuration(Theme.ENTER_MS).setInterpolator(EASE_OUT).withEndAction(null).start();
+            }else{pill.setAlpha(1f);pill.setScaleX(1f);}
+        }else if(motion&&pill.getAlpha()>0f){
+            pill.animate().alpha(0f).scaleX(.95f).setStartDelay(0).setDuration(Theme.LEAVE_MS).setInterpolator(EASE_IN).withEndAction(null).start();
+        }else{pill.setAlpha(0f);pill.setScaleX(1f);}
+    }
 
     /** Counts a number up for statistics; enforces tabular figures and respects reduced motion. */
     static void count(android.widget.TextView t,int to,String suffix){

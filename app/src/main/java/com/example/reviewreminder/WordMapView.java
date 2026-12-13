@@ -97,6 +97,8 @@ final class WordMapView extends View {
     private float currentScale=1f;
     private float minScale=0.35f,maxScale=2.6f;
     private boolean fittedOnce;
+    /** Saved 3x3 viewport matrix restored across Map <-> List switches so camera never jumps. */
+    private float[] pendingTransform;
     private ValueAnimator animator;
     private final OverScroller scroller;
     private final Runnable flingTick=this::stepFling;
@@ -169,8 +171,7 @@ final class WordMapView extends View {
                 Node hit=hitTest(e.getX(),e.getY());
                 if(hit!=null){
                     selectedId=hit.id;
-                    if(Store.prefs(getContext()).getBoolean("haptic",true))
-                        performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                    Feedback.longPress(WordMapView.this);
                     invalidate();
                     if(listener!=null)listener.onNodeLongPress(hit);
                 }
@@ -182,6 +183,7 @@ final class WordMapView extends View {
     private float sp(float v){return v*getResources().getDisplayMetrics().scaledDensity;}
 
     void setListener(Listener l){listener=l;}
+    String getSelectedId(){return selectedId;}
     void setSelectedId(String id){selectedId=id==null?"":id;invalidate();}
     boolean isShowingChinese(){return showChinese;}
     void setShowChinese(boolean show){
@@ -190,11 +192,43 @@ final class WordMapView extends View {
         if(root!=null){layoutTree();fitToView(true);}
     }
 
+    /** Snapshots current pan/zoom matrix for dual-view continuity; null if never laid out. */
+    float[] getViewTransform(){
+        if(!fittedOnce)return null;
+        float[] copy=new float[9];
+        matrix.getValues(copy);
+        return copy;
+    }
+
+    /** Restores a previously snapshotted viewport matrix on layout instead of resetting to fit-all. */
+    void restoreViewTransform(float[] values){
+        if(values==null||values.length!=9){pendingTransform=null;return;}
+        pendingTransform=values.clone();
+        if(root!=null&&getWidth()>0&&getHeight()>0){
+            applyPendingTransform();
+            invalidate();
+        }
+    }
+
+    private void applyPendingTransform(){
+        if(pendingTransform==null)return;
+        cancelAnim();
+        fitScale(); // Refresh minScale for the current bounds/viewport.
+        matrix.setValues(pendingTransform);
+        pendingTransform=null;
+        clampTranslation(matrix);
+        updateScale();
+        fittedOnce=true;
+    }
+
     void setTree(Node rootNode){
         root=rootNode;
         fittedOnce=false;
         layoutTree();
-        if(getWidth()>0&&getHeight()>0){fitToView(false);fittedOnce=true;}
+        if(getWidth()>0&&getHeight()>0){
+            if(pendingTransform!=null)applyPendingTransform();
+            else{fitToView(false);fittedOnce=true;}
+        }
         invalidate();
     }
 
@@ -312,8 +346,8 @@ final class WordMapView extends View {
     @Override protected void onSizeChanged(int w,int h,int oldw,int oldh){
         super.onSizeChanged(w,h,oldw,oldh);
         if(root!=null&&w>0&&h>0&&(!fittedOnce||oldw<=0||oldh<=0||(w>h)!=(oldw>oldh))){
-            fitToView(false);
-            fittedOnce=true;
+            if(pendingTransform!=null&&(oldw<=0||oldh<=0))applyPendingTransform();
+            else{pendingTransform=null;fitToView(false);fittedOnce=true;}
         }
     }
 

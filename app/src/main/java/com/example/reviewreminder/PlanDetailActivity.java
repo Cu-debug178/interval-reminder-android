@@ -37,6 +37,7 @@ public final class PlanDetailActivity extends ScreenActivity {
     private long id;
     private SpeechManager speech;
     private String wordFilter="",selectedCategory="";
+    private EditText filterField;
     private LinearLayout directoryHost,categoryBarHost;
 
     @Override public void onCreate(Bundle state){
@@ -90,6 +91,7 @@ public final class PlanDetailActivity extends ScreenActivity {
         topRow.addView(ui.chip(st,"进行中".equals(st)?Theme.PRIMARY_SOFT:"未开始".equals(st)?Theme.WARN_SOFT:Theme.SUNK,
             "进行中".equals(st)?Theme.PRIMARY:"未开始".equals(st)?Theme.WARN:Theme.INK_2));
         TextView created=Theme.tnum(ui.type("创建于 "+date(task.optLong("created")),Theme.T_CAPTION));
+        created.setTextColor(Theme.INK_2);
         LinearLayout.LayoutParams crLp=new LinearLayout.LayoutParams(-2,-2);
         crLp.leftMargin=dp(Theme.SPACE_8);
         topRow.addView(created,crLp);
@@ -114,8 +116,10 @@ public final class PlanDetailActivity extends ScreenActivity {
         hero.addView(line,WordUi.lp());
 
         String metaLine="提醒时段："+(task.optString("windows").isEmpty()?"全天":task.optString("windows"));
-        if(!task.optBoolean("done")&&task.optLong("due")>0)metaLine+=" · 下次复习 "+date(task.optLong("due"));
-        hero.addView(Theme.tnum(ui.type(metaLine,Theme.T_CAPTION)),ui.lpMargin(Theme.SPACE_12,0));
+        if(!task.optBoolean("done")&&task.optLong("due")>0)metaLine+=" · 下次复习 "+WordUi.relativeTime(task.optLong("due"));
+        TextView metaText=Theme.tnum(ui.type(metaLine,Theme.T_CAPTION));
+        metaText.setTextColor(Theme.INK_2);
+        hero.addView(metaText,ui.lpMargin(Theme.SPACE_12,0));
         body.addView(hero,WordUi.lp());
 
         // Primary study actions.
@@ -154,12 +158,13 @@ public final class PlanDetailActivity extends ScreenActivity {
             categoryBarHost=ui.col();
             body.addView(categoryBarHost,WordUi.lp());
             renderCategoryBar(words);
+            filterField=null;
             if(wordCount>8){
-                EditText filterField=WordUi.input(this,"筛选本组单词或类别…",wordFilter);
+                filterField=WordUi.input(this,"筛选本组单词或类别…",wordFilter);
                 filterField.setSingleLine(true);
-                filterField.setMinHeight(dp(44));
-                filterField.setMinimumHeight(dp(44));
-                filterField.setPadding(dp(14),dp(8),dp(14),dp(8));
+                filterField.setMinHeight(dp(Theme.TOUCH));
+                filterField.setMinimumHeight(dp(Theme.TOUCH));
+                filterField.setPadding(dp(14),dp(10),dp(14),dp(10));
                 filterField.addTextChangedListener(new TextWatcher(){
                     public void beforeTextChanged(CharSequence s,int st,int c,int a){}
                     public void onTextChanged(CharSequence s,int st,int b,int c){wordFilter=s.toString();fillDirectory(words);}
@@ -223,30 +228,26 @@ public final class PlanDetailActivity extends ScreenActivity {
 
         if(!selectedCategory.isEmpty()&&!CAT_UNCATEGORIZED.equals(selectedCategory)){
             LinearLayout scoped=ui.row();
-            Button rev=ui.quietPill("复习此类",R.drawable.ic_book_open,v->reviewCategory(words,selectedCategory));
-            scoped.addView(rev,new LinearLayout.LayoutParams(-2,dp(34)));
-            Button sp=ui.quietPill("拼写此类",R.drawable.ic_spell_check,v->spellingCategory(words,selectedCategory));
-            LinearLayout.LayoutParams spLp=new LinearLayout.LayoutParams(-2,dp(34));
+            Button rev=ui.quietActionPill("复习此类",R.drawable.ic_book_open,v->reviewCategory(words,selectedCategory));
+            scoped.addView(rev,new LinearLayout.LayoutParams(-2,-2));
+            Button sp=ui.quietActionPill("拼写此类",R.drawable.ic_spell_check,v->spellingCategory(words,selectedCategory));
+            LinearLayout.LayoutParams spLp=new LinearLayout.LayoutParams(-2,-2);
             spLp.leftMargin=dp(Theme.SPACE_8);
             scoped.addView(sp,spLp);
-            Button mp=ui.quietPill("此类关系图",R.drawable.ic_layers,v->Motion.open(this,new Intent(this,RelationActivity.class).putExtra("taskId",id).putExtra("category",selectedCategory)));
-            LinearLayout.LayoutParams mpLp=new LinearLayout.LayoutParams(-2,dp(34));
+            Button mp=ui.quietActionPill("此类关系图",R.drawable.ic_layers,v->Motion.open(this,new Intent(this,RelationActivity.class).putExtra("taskId",id).putExtra("category",selectedCategory)));
+            LinearLayout.LayoutParams mpLp=new LinearLayout.LayoutParams(-2,-2);
             mpLp.leftMargin=dp(Theme.SPACE_8);
             scoped.addView(mp,mpLp);
             HorizontalScrollView shsv=new HorizontalScrollView(this);
             shsv.setHorizontalScrollBarEnabled(false);
             shsv.addView(scoped);
-            categoryBarHost.addView(shsv,ui.lpMargin(0,Theme.SPACE_12));
+            categoryBarHost.addView(shsv,ui.lpMargin(0,Theme.SPACE_8));
         }
     }
 
     private void addCategoryChip(LinearLayout row,String key,String label,JSONArray words){
         boolean on=selectedCategory.equals(key);
-        TextView chip=ui.chip(label,on?Theme.PRIMARY:Theme.SUNK,on?Color.WHITE:Theme.INK_2);
-        chip.setPadding(dp(12),dp(6),dp(12),dp(6));
-        chip.setClickable(true);chip.setFocusable(true);
-        Theme.applyRipple(chip,chip.getBackground(),on?Theme.RIPPLE_DARK:Theme.RIPPLE_LIGHT);
-        Motion.press(chip,.95f);
+        TextView chip=ui.touchChip(label,on,on?Theme.PRIMARY:Theme.SUNK,on?Color.WHITE:Theme.INK_2,0);
         chip.setOnClickListener(v->{
             selectedCategory=key;
             Feedback.tick(v);
@@ -315,10 +316,11 @@ public final class PlanDetailActivity extends ScreenActivity {
 
             LinearLayout copy=ui.col();
             LinearLayout headLine=ui.row();
-            TextView enView=ui.type((i+1)+". "+en,Theme.T_HEADLINE);
+            TextView enView=Theme.tnum(ui.type((i+1)+". "+en,Theme.T_HEADLINE));
             enView.setTypeface(Theme.SERIF);
-            enView.setTextSize(17);
-            headLine.addView(enView);
+            enView.setMaxLines(2);
+            enView.setEllipsize(TextUtils.TruncateAt.END);
+            headLine.addView(enView,WordUi.weight());
             JSONObject state=allWrong.optJSONObject(Words.stableId(word));
             if(WrongBook.inBook(state)){
                 String stLabel=WrongBook.status(state);
@@ -355,7 +357,7 @@ public final class PlanDetailActivity extends ScreenActivity {
 
             ImageButton speakBtn=ui.iconButton(R.drawable.ic_volume_2,"朗读 "+en,v->speech.speak(en,"word"));
             speakBtn.setImageTintList(android.content.res.ColorStateList.valueOf(Theme.INK_2));
-            row.addView(speakBtn,new LinearLayout.LayoutParams(dp(44),dp(44)));
+            row.addView(speakBtn,new LinearLayout.LayoutParams(dp(Theme.TOUCH),dp(Theme.TOUCH)));
 
             final int index=i;
             row.setClickable(true);row.setFocusable(true);
@@ -365,7 +367,14 @@ public final class PlanDetailActivity extends ScreenActivity {
             group.addView(row,WordUi.lp());
         }
         if(shown==0){
-            directoryHost.addView(ui.type("没有匹配的单词",Theme.T_CALLOUT),WordUi.lp());
+            directoryHost.addView(ui.empty(R.drawable.ic_book_open,"没有匹配的单词","当前筛选或关键词没有命中的词卡。","清空筛选",v->{
+                wordFilter="";
+                selectedCategory="";
+                if(filterField!=null)filterField.setText("");
+                Feedback.tick(v);
+                renderCategoryBar(words);
+                fillDirectory(words);
+            }),WordUi.lp());
         }else{
             directoryHost.addView(group,WordUi.lp());
         }
@@ -439,9 +448,18 @@ public final class PlanDetailActivity extends ScreenActivity {
     }
 
     private void rename(JSONObject task){
+        LinearLayout form=ui.col();
         EditText field=ui.input("任务名称",task.optString("title"));
         field.setSingleLine(true);
-        new Sheet(this).title("重命名").message("只改名称。单词、计划和复习记录都保留。").content(field)
+        form.addView(field,WordUi.lp());
+        TextView err=WordUi.fieldErrorView(this);
+        form.addView(err,WordUi.lp());
+        field.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int st,int c,int a){}
+            public void onTextChanged(CharSequence s,int st,int b,int c){if(err.getVisibility()==View.VISIBLE&&s.toString().trim().length()>0)WordUi.setFieldError(field,err,null,false);}
+            public void afterTextChanged(Editable e){}
+        });
+        new Sheet(this).title("重命名").message("只改名称。单词、计划和复习记录都保留。").content(form)
             .secondary("取消",null)
             .primaryIf("保存",()->{
                 try{
@@ -449,7 +467,7 @@ public final class PlanDetailActivity extends ScreenActivity {
                     if(current==null){ui.toast("计划已不存在");return true;}
                     TaskTitle.rename(current,field.getText().toString());
                     Store.saveTask(this,current);show();ui.toast("已改名为「"+current.optString("title")+"」");return true;
-                }catch(IllegalArgumentException e){field.setError(e.getMessage());field.requestFocus();Feedback.tick(field);return false;}
+                }catch(IllegalArgumentException e){WordUi.setFieldError(field,err,e.getMessage(),true);field.requestFocus();return false;}
                 catch(Exception e){ui.error(e.getMessage());return false;}
             }).show();
         field.requestFocus();

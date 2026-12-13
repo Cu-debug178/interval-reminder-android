@@ -6,7 +6,9 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Bundle;
 import android.text.Editable;
@@ -61,10 +63,11 @@ public class MainActivity extends ScreenActivity {
     private static final long DAY=86400000L;
     private static final String[] NAV_NAMES={"主页","日历","我的"};
     private static final int[] NAV_ICONS={R.drawable.ic_house,R.drawable.ic_calendar_days,R.drawable.ic_user_round};
-    private static final String[] WEEKDAYS={"周日","周一","周二","周三","周四","周五","周六"};
 
     private WordUi ui;
-    private LinearLayout root, content;
+    private LinearLayout root, content, categoryBar;
+    private TextView categoryTitle;
+    private View categoryShadow;
     private ScrollView scroll;
     private final LinearLayout[] navItems=new LinearLayout[3];
     private final View[] navPills=new View[3];
@@ -78,6 +81,8 @@ public class MainActivity extends ScreenActivity {
     private long calendarDate=System.currentTimeMillis();
     private final Feedback interaction=new Feedback();
     private boolean changingPage, resumedOnce, animateNumbers;
+    /** Plays profile statistics count-up only on the first visit; tab switches and refreshes stay static. */
+    private boolean statsCountPlayed;
     private int profileScrollY;
 
     private interface Check { boolean get(); }
@@ -125,16 +130,40 @@ public class MainActivity extends ScreenActivity {
     // ══ Lifecycle ═════════════════════════════════════════════════════════════
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
+        if(b!=null){
+            currentPage=Math.max(0,Math.min(2,b.getInt("page",0)));
+            settingsCategory=b.getInt("settingsCategory",-1);
+            if(settingsCategory>=settingNames().length)settingsCategory=-1;
+            completedFilter=Math.max(0,Math.min(3,b.getInt("completedFilter",0)));
+            completedExpanded=b.getBoolean("completedExpanded",true);
+            calendarDate=b.getLong("calendarDate",System.currentTimeMillis());
+            profileScrollY=b.getInt("profileScrollY",0);
+            statsCountPlayed=b.getBoolean("statsCountPlayed",false);
+        }else{
+            int targetCat=getIntent().getIntExtra("openSettingsCategory",-1);
+            if(targetCat>=0&&targetCat<settingNames().length){currentPage=2;settingsCategory=targetCat;}
+        }
         interaction.prepare(this);
         ui=new WordUi(this);
         buildShell();
         WordUi.systemBars(this);
         Notice.setBottomOffset(this,64);
-        renderPage(true);
-        Motion.stagger(content);
+        renderPage(b==null);
+        if(b==null)Motion.stagger(content);
         lastExactAllowed=Notifications.exactAllowed(this);
         exactStateKnown=true;
         if(!Store.prefs(this).getBoolean("setupComplete",false))getWindow().getDecorView().post(this::showSetupWizard);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out){
+        super.onSaveInstanceState(out);
+        out.putInt("page",currentPage);
+        out.putInt("settingsCategory",settingsCategory);
+        out.putInt("completedFilter",completedFilter);
+        out.putBoolean("completedExpanded",completedExpanded);
+        out.putLong("calendarDate",calendarDate);
+        out.putInt("profileScrollY",profileScrollY);
+        out.putBoolean("statsCountPlayed",statsCountPlayed);
     }
 
     @Override protected void onResume(){
@@ -157,15 +186,23 @@ public class MainActivity extends ScreenActivity {
 
     @Override protected void onNewIntent(Intent intent){
         super.onNewIntent(intent);
-        currentPage=0;
-        settingsCategory=-1;
-        paintNav(0,false);
+        setIntent(intent);
+        if(currentPage==2&&settingsCategory>=0)commitSettings();
+        int targetCat=intent==null?-1:intent.getIntExtra("openSettingsCategory",-1);
+        if(targetCat>=0&&targetCat<settingNames().length){
+            currentPage=2;
+            settingsCategory=targetCat;
+            paintNav(2,false);
+        }else{
+            currentPage=0;
+            settingsCategory=-1;
+            paintNav(0,false);
+        }
         render();
     }
 
     @Override public void onBackPressed(){
         if(currentPage==2&&settingsCategory>=0){leaveSettingsCategory();return;}
-        if(currentPage==2){confirmExit();return;}
         if(currentPage!=0){goPage(0);return;}
         super.onBackPressed();
     }
@@ -176,6 +213,20 @@ public class MainActivity extends ScreenActivity {
     private void buildShell(){
         root=ui.col();
         root.setBackgroundColor(Theme.BG);
+        categoryBar=ui.row();
+        categoryBar.setMinimumHeight(dp(Theme.TOP_BAR));
+        categoryBar.setPadding(dp(Theme.SPACE_4),dp(Theme.SPACE_4),dp(Theme.SPACE_4),dp(Theme.SPACE_4));
+        categoryBar.addView(ui.iconButton(R.drawable.ic_arrow_left,"返回设置目录",v->leaveSettingsCategory()),new LinearLayout.LayoutParams(dp(Theme.TOUCH),dp(Theme.TOUCH)));
+        categoryTitle=ui.type("",Theme.T_HEADLINE);
+        categoryTitle.setSingleLine(true);
+        categoryTitle.setEllipsize(TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams titleLp=new LinearLayout.LayoutParams(0,-2,1);
+        titleLp.leftMargin=dp(Theme.SPACE_4);
+        categoryBar.addView(categoryTitle,titleLp);
+        categoryBar.addView(new View(this),new LinearLayout.LayoutParams(dp(Theme.SPACE_12),1));
+        categoryBar.setVisibility(View.GONE);
+        root.addView(categoryBar,WordUi.lp());
+
         scroll=new ScrollView(this);
         scroll.setFillViewport(true);
         scroll.setClipToPadding(false);
@@ -184,7 +235,17 @@ public class MainActivity extends ScreenActivity {
         content=new WordUi.Column(this);
         content.setPadding(dp(Theme.PAGE_PAD),dp(Theme.SPACE_12),dp(Theme.PAGE_PAD),dp(Theme.SPACE_40));
         scroll.addView(content);
-        root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        categoryShadow=new View(this);
+        categoryShadow.setBackgroundColor(Theme.HAIRLINE);
+        categoryShadow.setAlpha(0f);
+        FrameLayout bodyHost=new FrameLayout(this);
+        bodyHost.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
+        bodyHost.addView(categoryShadow,new FrameLayout.LayoutParams(-1,Math.max(1,dp(.75f))));
+        scroll.getViewTreeObserver().addOnScrollChangedListener(()->{
+            boolean inCategory=categoryBar!=null&&categoryBar.getVisibility()==View.VISIBLE;
+            categoryShadow.setAlpha(inCategory?Math.min(1f,scroll.getScrollY()/(float)dp(12)):0f);
+        });
+        root.addView(bodyHost,new LinearLayout.LayoutParams(-1,0,1));
         root.addView(buildNav(),new LinearLayout.LayoutParams(-1,-2));
         setContentView(root);
         paintNav(currentPage,false);
@@ -218,10 +279,12 @@ public class MainActivity extends ScreenActivity {
             labelLp.topMargin=dp(3);
             item.addView(label,labelLp);
             item.setOnClickListener(v->goPage(page));
+            item.setMinimumHeight(dp(Theme.ROW_HEIGHT));
+            item.setPadding(0,dp(Theme.SPACE_4),0,dp(Theme.SPACE_4));
             Theme.applyRipple(item,null,Theme.RIPPLE_LIGHT);
             Motion.press(item,.94f);
             navItems[i]=item;navPills[i]=pill;navIcons[i]=icon;navLabels[i]=label;
-            bar.addView(item,new LinearLayout.LayoutParams(0,dp(56),1));
+            bar.addView(item,new LinearLayout.LayoutParams(0,-2,1));
         }
         // Tabs share the content's 600dp reading width on tablets; the hairline stays full width.
         WordUi.Column col=new WordUi.Column(this);
@@ -231,25 +294,15 @@ public class MainActivity extends ScreenActivity {
         return host;
     }
 
-    /** Selected tab: pine icon on a soft pill + medium ink label. The pill grows in when animated. */
+    /** Selected tab: pine icon on a soft pill + medium ink label. The pill eases in via Motion. */
     private void paintNav(int page,boolean animate){
-        boolean motion=animate&&Motion.enabled(this);
         for(int i=0;i<3;i++){
             boolean on=i==page;
             navItems[i].setSelected(on);
             navIcons[i].setImageTintList(ColorStateList.valueOf(on?Theme.PRIMARY:Theme.INK_3));
             navLabels[i].setTextColor(on?Theme.INK:Theme.INK_3);
             navLabels[i].setTypeface(on?Theme.MEDIUM:Theme.REGULAR);
-            View pill=navPills[i];
-            pill.animate().cancel();
-            if(on){
-                if(motion&&pill.getAlpha()<1){
-                    pill.setScaleX(.55f);pill.setAlpha(0);
-                    pill.animate().alpha(1).scaleX(1).setDuration(Theme.ENTER_MS).setInterpolator(Motion.EASE_OUT).start();
-                }else{pill.setAlpha(1);pill.setScaleX(1);}
-            }else if(motion&&pill.getAlpha()>0){
-                pill.animate().alpha(0).setDuration(Theme.LEAVE_MS+40).setInterpolator(Motion.EASE).start();
-            }else pill.setAlpha(0);
+            Motion.navPill(navPills[i],on,animate);
         }
     }
 
@@ -307,10 +360,24 @@ public class MainActivity extends ScreenActivity {
         completedBody=null;
         calendarGrid=null;
         calendarAgenda=null;
+        syncCategoryBar();
         content.removeAllViews();
         if(currentPage==0)homePage();
         else if(currentPage==1)calendarPage();
         else profilePage();
+    }
+
+    private void syncCategoryBar(){
+        if(categoryBar==null)return;
+        boolean inCategory=currentPage==2&&settingsCategory>=0&&settingsCategory<settingNames().length;
+        categoryBar.setVisibility(inCategory?View.VISIBLE:View.GONE);
+        if(inCategory){
+            categoryTitle.setText(settingNames()[settingsCategory]);
+            content.setPadding(dp(Theme.PAGE_PAD),dp(Theme.SPACE_4),dp(Theme.PAGE_PAD),dp(Theme.SPACE_40));
+        }else{
+            categoryShadow.setAlpha(0f);
+            content.setPadding(dp(Theme.PAGE_PAD),dp(Theme.SPACE_12),dp(Theme.PAGE_PAD),dp(Theme.SPACE_40));
+        }
     }
 
     // ══ Shared helpers ════════════════════════════════════════════════════════
@@ -333,21 +400,9 @@ public class MainActivity extends ScreenActivity {
     private String date(long time){return format("M月d日 HH:mm",time);}
     private String clock(long time){return format("HH:mm",time);}
     private String todayLabel(){return format("M月d日 EEEE",System.currentTimeMillis());}
-    private String weekday(long time){Calendar c=Calendar.getInstance();c.setTimeInMillis(time);return WEEKDAYS[c.get(Calendar.DAY_OF_WEEK)-1];}
 
-    /** Human relative time: 今天 22:00 · 明天 08:00 · 周五 09:00 · 11月20日. */
-    private String when(long time){
-        long today=dayStart(System.currentTimeMillis());
-        int diff=Math.round((dayStart(time)-today)/(float)DAY);
-        String hm=clock(time);
-        if(diff==0)return "今天 "+hm;
-        if(diff==1)return "明天 "+hm;
-        if(diff==-1)return "昨天 "+hm;
-        if(diff>1&&diff<7)return weekday(time)+" "+hm;
-        Calendar a=Calendar.getInstance(),b=Calendar.getInstance();
-        b.setTimeInMillis(time);
-        return format(a.get(Calendar.YEAR)==b.get(Calendar.YEAR)?"M月d日":"yyyy年M月d日",time);
-    }
+    /** Human relative time shared across Home, Calendar, Plans and Sheets. */
+    private String when(long time){return WordUi.relativeTime(time);}
 
     private String greeting(){
         int hour=Calendar.getInstance().get(Calendar.HOUR_OF_DAY);
@@ -405,8 +460,8 @@ public class MainActivity extends ScreenActivity {
         e.setSingleLine(true);
         e.setGravity(Gravity.CENTER);
         e.setPadding(dp(6),0,dp(6),0);
-        e.setMinHeight(dp(42));
-        e.setMinimumHeight(dp(42));
+        e.setMinHeight(dp(Theme.TOUCH));
+        e.setMinimumHeight(dp(Theme.TOUCH));
         e.setSelectAllOnFocus(true);
         e.setFontFeatureSettings("tnum");
         return e;
@@ -451,7 +506,8 @@ public class MainActivity extends ScreenActivity {
         LinearLayout wrap=ui.col();
         setupProgress=new ProgressLine(this);
         wrap.addView(setupProgress,new LinearLayout.LayoutParams(-1,dp(3)));
-        setupStepLabel=ui.type("",Theme.T_CAPTION);
+        setupStepLabel=Theme.tnum(ui.type("",Theme.T_CAPTION));
+        setupStepLabel.setTextColor(Theme.INK_2);
         wrap.addView(setupStepLabel,margins(-1,-2,0,Theme.SPACE_8,0,0));
         setupError=inlineError();
         wrap.addView(setupError,margins(-1,-2,0,Theme.SPACE_8,0,0));
@@ -654,7 +710,10 @@ public class MainActivity extends ScreenActivity {
 
         if(!Notifications.enabled(this)){
             gap(content,Theme.SPACE_20);
-            content.addView(ui.banner(R.drawable.ic_bell,"通知未开启，到期时不会提醒你",true,v->showPermissionGuide(true)),WordUi.lp());
+            content.addView(ui.banner(R.drawable.ic_bell,"通知未开启，到期时不会提醒你 · 去开启",true,v->Notifications.openNotifications(this)),WordUi.lp());
+        }else if(Notifications.exactPermissionNeeded(this)&&!Notifications.exactAllowed(this)){
+            gap(content,Theme.SPACE_20);
+            content.addView(ui.banner(R.drawable.ic_clock,"精确提醒未开启，到期提醒可能延迟 · 去开启",true,v->Notifications.openExactAlarmSettings(this)),WordUi.lp());
         }
 
         // Resumable unfinished spelling session persisted in SQLite (PRD SP-01).
@@ -696,7 +755,7 @@ public class MainActivity extends ScreenActivity {
                 for(int i=0;i<Math.min(5,later.size());i++){
                     JSONObject t=later.get(i);
                     long id=t.optLong("id");
-                    ui.item(group,0,t.optString("title"),"第 "+(t.optInt("stage")+1)+" 轮",when(t.optLong("due")),false,v->details(id));
+                    ui.item(group,0,t.optString("title"),"第 "+(t.optInt("stage")+1)+" / "+totalRounds(t)+" 轮",when(t.optLong("due")),false,v->details(id));
                 }
                 if(later.size()>5)ui.item(group,0,"查看全部 "+later.size()+" 组",null,null,true,v->Motion.open(this,new Intent(this,PlansActivity.class)));
                 content.addView(group,WordUi.lp());
@@ -715,19 +774,19 @@ public class MainActivity extends ScreenActivity {
 
     private void homeHeader(int dueCount,int words){
         LinearLayout top=ui.row();
-        TextView date=ui.type(todayLabel(),Theme.T_CAPTION);
+        TextView date=Theme.tnum(ui.type(todayLabel(),Theme.T_CAPTION));
         date.setTextColor(Theme.INK_2);
         top.addView(date,WordUi.weight());
-        Button capture=ui.quietPill("录词",R.drawable.ic_camera,v->Motion.open(this,new Intent(this,ImportActivity.class)));
-        top.addView(capture,new LinearLayout.LayoutParams(-2,dp(Theme.BUTTON_SMALL)));
+        Button capture=ui.quietActionPill("录词",R.drawable.ic_camera,v->Motion.open(this,new Intent(this,ImportActivity.class)));
+        top.addView(capture,new LinearLayout.LayoutParams(-2,-2));
         ImageButton add=ui.iconButton(R.drawable.ic_plus,"新建",v->create());
-        add.setPadding(dp(8),dp(8),dp(8),dp(8));
-        Theme.applyRipple(add,Theme.oval(Theme.SUNK),Theme.RIPPLE_LIGHT);
-        top.addView(add,margins(dp2(Theme.BUTTON_SMALL),dp2(Theme.BUTTON_SMALL),Theme.SPACE_8,0,0,0));
+        int inset=dp((Theme.TOUCH-Theme.BUTTON_SMALL)/2f);
+        Theme.applyInsetRipple(add,Theme.oval(Theme.SUNK),Theme.RIPPLE_LIGHT,inset,inset);
+        top.addView(add,margins(dp2(Theme.TOUCH),dp2(Theme.TOUCH),Theme.SPACE_2,0,-Theme.SPACE_6,0));
         content.addView(top,WordUi.lp());
 
         TextView title=ui.type(greeting(),Theme.T_DISPLAY);
-        content.addView(title,margins(-1,-2,0,Theme.SPACE_12,0,0));
+        content.addView(title,margins(-1,-2,0,Theme.SPACE_8,0,0));
 
         CharSequence status;
         if(dueCount==0)status="今天没有待复习";
@@ -738,7 +797,7 @@ public class MainActivity extends ScreenActivity {
             s.setSpan(new TypefaceSpan("sans-serif-medium"),0,head.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             status=s;
         }
-        TextView line=ui.type("",Theme.T_CALLOUT);
+        TextView line=Theme.tnum(ui.type("",Theme.T_CALLOUT));
         line.setTextSize(Theme.BODY_SIZE);
         line.setText(status);
         content.addView(line,margins(-1,-2,0,Theme.SPACE_4,0,0));
@@ -769,12 +828,14 @@ public class MainActivity extends ScreenActivity {
 
         LinearLayout top=ui.row();
         TextView round=Theme.tnum(ui.type("第 "+(stage+1)+" 轮",Theme.T_OVERLINE));
+        round.setTextColor(Theme.INK_2);
+        round.setMaxLines(1);
+        round.setEllipsize(TextUtils.TruncateAt.END);
         top.addView(round,WordUi.weight());
-        top.addView(ui.chip(dueLabel(due),overdue?Theme.DANGER_SOFT:Theme.PRIMARY_SOFT,overdue?Theme.DANGER:Theme.PRIMARY));
+        top.addView(ui.chip(dueLabel(due),overdue?Theme.DANGER_SOFT:Theme.PRIMARY_SOFT,overdue?Theme.DANGER:Theme.PRIMARY),margins(-2,-2,Theme.SPACE_8,0,0,0));
         card.addView(top,WordUi.lp());
 
-        TextView title=ui.type(task.optString("title"),Theme.T_HEADLINE);
-        title.setTextSize(20);
+        TextView title=ui.type(task.optString("title"),Theme.T_TITLE);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
         card.addView(title,margins(-1,-2,0,Theme.SPACE_8,0,0));
@@ -796,17 +857,18 @@ public class MainActivity extends ScreenActivity {
         secondary.addView(hasWords?ui.textButton("任意复习",v->openReview(id,true)):ui.textButton("稍后",v->snooze(id)));
         card.addView(secondary,margins(-1,-2,0,Theme.SPACE_4,0,0));
 
-        clickable(card,v->details(id),.985f);
+        clickable(card,v->details(id),.99f);
         content.addView(card,WordUi.lp());
     }
 
     private void dueRow(LinearLayout group,JSONObject task){
         long id=task.optLong("id");
         boolean hasWords=wordCount(task)>0;
-        String subtitle="第 "+(task.optInt("stage")+1)+" 轮 · "+dueLabel(task.optLong("due"));
+        String subtitle="第 "+(task.optInt("stage")+1)+" / "+totalRounds(task)+" 轮 · "+dueLabel(task.optLong("due"));
         LinearLayout row=ui.item(group,0,task.optString("title"),subtitle,null,false,v->details(id));
-        Button pill=hasWords?ui.pill("开始",0,v->openReview(id,false)):ui.pill("完成",0,v->confirmComplete(id));
-        row.addView(pill,margins(-2,dp2(Theme.BUTTON_SMALL),Theme.SPACE_12,0,0,0));
+        row.setPadding(dp(Theme.ROW_PAD),dp(Theme.SPACE_8),dp(Theme.SPACE_12),dp(Theme.SPACE_8));
+        Button pill=hasWords?ui.actionPill("开始",0,v->openReview(id,false)):ui.actionPill("完成",0,v->confirmComplete(id));
+        row.addView(pill,margins(-2,-2,Theme.SPACE_12,0,0,0));
     }
 
     /** Nothing due today: say so calmly and point at what comes next. */
@@ -815,13 +877,13 @@ public class MainActivity extends ScreenActivity {
         LinearLayout card=ui.card();
         card.setPadding(dp(Theme.SPACE_20),dp(Theme.SPACE_20),dp(Theme.SPACE_20),dp(wordCount(next)>0?Theme.SPACE_8:Theme.SPACE_20));
         card.addView(ui.type("下一组",Theme.T_HEADLINE));
-        TextView detail=ui.type("「"+next.optString("title")+"」"+when(next.optLong("due"))+" 开始",Theme.T_CALLOUT);
+        TextView detail=Theme.tnum(ui.type("「"+next.optString("title")+"」"+when(next.optLong("due"))+" 开始",Theme.T_CALLOUT));
         card.addView(detail,margins(-1,-2,0,Theme.SPACE_4,0,0));
         if(wordCount(next)>0){
             Button practice=ui.textButton("任意复习",v->openReview(id,true));
             card.addView(practice,margins(-2,-2,-Theme.SPACE_12,Theme.SPACE_8,0,0));
         }
-        clickable(card,v->details(id),.985f);
+        clickable(card,v->details(id),.99f);
         content.addView(card,WordUi.lp());
     }
 
@@ -861,13 +923,17 @@ public class MainActivity extends ScreenActivity {
 
     private void completedSection(){
         List<JSONObject> done=taskList(true);
+        // Dedicated small subtree so Motion.layout only animates this section (never the whole page)
+        // and rapid expand/collapse taps interrupt cleanly.
+        LinearLayout completedWrap=ui.col();
         LinearLayout header=ui.row();
         header.setPadding(dp(Theme.SPACE_4),dp(Theme.SPACE_12),dp(Theme.SPACE_4),dp(Theme.SPACE_12));
         header.setMinimumHeight(dp(Theme.TOUCH));
         header.setBackground(Theme.shape(this,Color.TRANSPARENT,Theme.RADIUS_CHIP));
         TextView label=ui.sectionLabel("已完成");
         header.addView(label);
-        TextView count=ui.type(String.valueOf(done.size()),Theme.T_CAPTION);
+        TextView count=Theme.tnum(ui.type(String.valueOf(done.size()),Theme.T_CAPTION));
+        count.setTextColor(Theme.INK_2);
         header.addView(count,margins(-2,-2,Theme.SPACE_8,0,0,0));
         header.addView(new View(this),WordUi.weight());
         ImageView chevron=ui.icon(R.drawable.ic_chevron_down,Theme.INK_3);
@@ -875,14 +941,16 @@ public class MainActivity extends ScreenActivity {
         header.addView(chevron,new LinearLayout.LayoutParams(dp(Theme.ICON_SMALL),dp(Theme.ICON_SMALL)));
         clickable(header,v->{
             completedExpanded=!completedExpanded;
+            header.setContentDescription(completedExpanded?"收起已完成":"展开已完成");
             Motion.rotate(chevron,completedExpanded?180:0);
-            Motion.layout(content);
+            Motion.layout(completedWrap);
             fillCompleted(done);
         },.985f);
         header.setContentDescription(completedExpanded?"收起已完成":"展开已完成");
-        content.addView(header,margins(-1,-2,0,Theme.SPACE_12,0,0));
+        completedWrap.addView(header,WordUi.lp());
         completedBody=ui.col();
-        content.addView(completedBody,WordUi.lp());
+        completedWrap.addView(completedBody,WordUi.lp());
+        content.addView(completedWrap,margins(-1,-2,0,Theme.SPACE_12,0,0));
         fillCompleted(done);
     }
 
@@ -893,7 +961,7 @@ public class MainActivity extends ScreenActivity {
         LinearLayout rows=ui.col();
         Segmented filter=ui.segmented(new String[]{"今天完成","近 7 天","近 14 天","更早"},completedFilter,index->{
             completedFilter=index;
-            Motion.layout(content);
+            Motion.layout(completedBody);
             fillCompletedRows(rows,done);
         });
         completedBody.addView(filter,WordUi.lp());
@@ -916,8 +984,8 @@ public class MainActivity extends ScreenActivity {
             ui.item(group,0,t.optString("title"),"完成于 "+when(at)+" · 共 "+totalRounds(t)+" 轮",null,true,v->details(id));
         }
         if(group.getChildCount()==0){
-            TextView empty=ui.type("此时间范围没有已完成的任务",Theme.T_CALLOUT);
-            empty.setTextColor(Theme.INK_3);
+            TextView empty=ui.type(done.isEmpty()?"完成全部轮次的任务会显示在这里":"此时间范围没有已完成的任务",Theme.T_CALLOUT);
+            empty.setTextColor(Theme.INK_2);
             empty.setGravity(Gravity.CENTER);
             empty.setPadding(0,dp(Theme.SPACE_20),0,dp(Theme.SPACE_20));
             rows.addView(empty,WordUi.lp());
@@ -933,32 +1001,64 @@ public class MainActivity extends ScreenActivity {
 
         LinearLayout head=ui.row();
         head.setPadding(dp(Theme.SPACE_12),0,0,0);
-        monthTitle=ui.type("",Theme.T_HEADLINE);
-        monthTitle.setFontFeatureSettings("tnum");
+        monthTitle=Theme.tnum(ui.type("",Theme.T_HEADLINE));
+        monthTitle.setMaxLines(1);
+        monthTitle.setEllipsize(TextUtils.TruncateAt.END);
         head.addView(monthTitle,WordUi.weight());
-        calendarToday=ui.quietPill("今天",0,v->jumpToToday());
-        head.addView(calendarToday,margins(-2,dp2(Theme.BUTTON_SMALL),0,0,Theme.SPACE_4,0));
-        head.addView(ui.iconButton(R.drawable.ic_chevron_left,"上个月",v->shiftMonth(-1)),new LinearLayout.LayoutParams(dp(44),dp(44)));
-        head.addView(ui.iconButton(R.drawable.ic_chevron_right,"下个月",v->shiftMonth(1)),new LinearLayout.LayoutParams(dp(44),dp(44)));
+        calendarToday=ui.quietActionPill("今天",0,v->jumpToToday());
+        head.addView(calendarToday,margins(-2,-2,Theme.SPACE_4,0,0,0));
+        head.addView(ui.iconButton(R.drawable.ic_chevron_left,"上个月",v->shiftMonth(-1)),new LinearLayout.LayoutParams(dp(Theme.TOUCH),dp(Theme.TOUCH)));
+        head.addView(ui.iconButton(R.drawable.ic_chevron_right,"下个月",v->shiftMonth(1)),new LinearLayout.LayoutParams(dp(Theme.TOUCH),dp(Theme.TOUCH)));
         card.addView(head,WordUi.lp());
 
         LinearLayout weekdays=ui.row();
         for(String label:new String[]{"一","二","三","四","五","六","日"}){
             TextView t=ui.type(label,Theme.T_CAPTION);
+            t.setTextColor(Theme.INK_2);
             t.setGravity(Gravity.CENTER);
             weekdays.addView(t,new LinearLayout.LayoutParams(0,dp(28),1));
         }
-        card.addView(weekdays,margins(-1,-2,0,Theme.SPACE_8,0,0));
+        card.addView(weekdays,margins(-1,-2,0,Theme.SPACE_4,0,0));
 
         calendarGrid=new SwipeGrid(this);
         calendarGrid.setOrientation(LinearLayout.VERTICAL);
         card.addView(calendarGrid,WordUi.lp());
+        card.addView(calendarLegend(),margins(-1,-2,0,Theme.SPACE_8,0,0));
         content.addView(card,margins(-1,-2,0,Theme.SPACE_20,0,0));
 
         calendarAgenda=ui.col();
         content.addView(calendarAgenda,WordUi.lp());
         fillMonth(0);
         fillAgenda(false);
+    }
+
+    /** Compact shape-and-colour key below the grid: today (ring), pending plan (solid dot), done history (hollow dot). */
+    private LinearLayout calendarLegend(){
+        LinearLayout bar=ui.row();
+        bar.setGravity(Gravity.CENTER);
+        bar.setPadding(dp(Theme.SPACE_8),dp(Theme.SPACE_4),dp(Theme.SPACE_8),0);
+        GradientDrawable todayRing=Theme.oval(Color.TRANSPARENT);
+        todayRing.setStroke(Math.max(1,dp(1.5f)),Theme.PRIMARY);
+        addLegendItem(bar,todayRing,10,"今天",0);
+        addLegendItem(bar,Theme.oval(Theme.PRIMARY),6,"待复习",Theme.SPACE_16);
+        addLegendItem(bar,hollowDotDrawable(),6,"已完成",Theme.SPACE_16);
+        return bar;
+    }
+
+    private void addLegendItem(LinearLayout bar,Drawable symbol,int sizeDp,String label,int leftMarginDp){
+        View mark=new View(this);
+        mark.setBackground(symbol);
+        mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        bar.addView(mark,margins(dp2(sizeDp),dp2(sizeDp),leftMarginDp,0,Theme.SPACE_4,0));
+        TextView t=ui.type(label,Theme.T_CAPTION);
+        t.setTextColor(Theme.INK_2);
+        bar.addView(t);
+    }
+
+    private GradientDrawable hollowDotDrawable(){
+        GradientDrawable ring=Theme.oval(Color.TRANSPARENT);
+        ring.setStroke(Math.max(1,dp(1.25f)),Theme.INK_2);
+        return ring;
     }
 
     private void jumpToToday(){
@@ -1027,7 +1127,7 @@ public class MainActivity extends ScreenActivity {
                 c.setTimeInMillis(value);
                 boolean inMonth=index>=0&&index<days;
                 Integer mark=marks.get(value);
-                line.addView(dayCell(value,c.get(Calendar.DAY_OF_MONTH),inMonth,mark==null?0:mark),new LinearLayout.LayoutParams(0,dp(46),1));
+                line.addView(dayCell(value,c.get(Calendar.DAY_OF_MONTH),inMonth,mark==null?0:mark),new LinearLayout.LayoutParams(0,dp(Theme.TOUCH),1));
             }
             calendarGrid.addView(line,WordUi.lp());
         }
@@ -1038,23 +1138,31 @@ public class MainActivity extends ScreenActivity {
     private View dayCell(long value,int number,boolean inMonth,int mark){
         LinearLayout cell=ui.col();
         cell.setGravity(Gravity.CENTER);
-        TextView num=new TextView(this);
-        num.setText(String.valueOf(number));
+        TextView num=Theme.tnum(ui.type(String.valueOf(number),Theme.T_BODY));
         num.setGravity(Gravity.CENTER);
-        num.setTextSize(15);
-        num.setTypeface(Theme.REGULAR);
-        num.setFontFeatureSettings("tnum");
+        num.setIncludeFontPadding(false);
         cell.addView(num,new LinearLayout.LayoutParams(dp(36),dp(36)));
         View dot=new View(this);
-        cell.addView(dot,margins(dp2(4),dp2(4),0,2,0,0));
+        cell.addView(dot,margins(dp2(5),dp2(5),0,2,0,0));
         if(!inMonth){
             num.setTextColor(Theme.alpha(Theme.INK_3,.45f));
             return cell;
         }
         dayNums.put(value,num);
         paintDay(num,value);
-        if(mark>0)dot.setBackground(Theme.oval(mark==2?Theme.PRIMARY:Theme.INK_3));
+        // Redundant shape + colour encoding for rounds: solid pine dot = pending plan, hollow ring = completed history.
+        if(mark==2){
+            dot.setBackground(Theme.oval(Theme.PRIMARY));
+            dot.setContentDescription("有计划复习");
+        }else if(mark==1){
+            dot.setBackground(hollowDotDrawable());
+            dot.setContentDescription("有完成记录");
+        }else{
+            dot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+        // Keep exact "yyyy年M月d日" contentDescription for TalkBack clarity and NativeSmokeTest compatibility.
         cell.setContentDescription(format("yyyy年M月d日",value));
+        cell.setSelected(value==dayStart(calendarDate));
         cell.setClickable(true);
         cell.setFocusable(true);
         Theme.applyBorderlessRipple(cell,Theme.RIPPLE_LIGHT);
@@ -1063,11 +1171,14 @@ public class MainActivity extends ScreenActivity {
             if(previous==value)return;
             calendarDate=value;
             Feedback.tick(v);
-            // Repaint only the two affected numbers so the ripple and press spring finish undisturbed.
+            // Repaint only the two affected cells so ripple and press spring finish undisturbed.
             TextView old=dayNums.get(previous);
-            if(old!=null)paintDay(old,previous);
+            if(old!=null){
+                paintDay(old,previous);
+                if(old.getParent() instanceof View)((View)old.getParent()).setSelected(false);
+            }
             paintDay(num,value);
-            Motion.enter(num);
+            cell.setSelected(true);
             calendarToday.setVisibility(value==dayStart(System.currentTimeMillis())?View.GONE:View.VISIBLE);
             fillAgenda(true);
         });
@@ -1075,15 +1186,32 @@ public class MainActivity extends ScreenActivity {
         return cell;
     }
 
-    /** Selected = filled pine disc, today = pine ring, otherwise plain ink. */
+    /**
+     * Redundant non-colour-only state cues for calendar dates:
+     * - Today + Selected: double bullseye (outer pine ring + inset filled pine disc, white medium)
+     * - Selected (other day): solid filled pine disc, white medium
+     * - Today (unselected): 1.5dp pine outline ring, pine medium
+     * - Regular day: unframed ink regular
+     */
     private void paintDay(TextView num,long value){
-        if(value==dayStart(calendarDate)){
+        boolean selected=value==dayStart(calendarDate);
+        boolean today=value==dayStart(System.currentTimeMillis());
+        if(selected&&today){
+            GradientDrawable outer=Theme.oval(Color.TRANSPARENT);
+            outer.setStroke(Math.max(1,dp(1.5f)),Theme.PRIMARY);
+            LayerDrawable bullseye=new LayerDrawable(new Drawable[]{outer,Theme.oval(Theme.PRIMARY)});
+            int inset=dp(3.5f);
+            bullseye.setLayerInset(1,inset,inset,inset,inset);
+            num.setBackground(bullseye);
+            num.setTextColor(Color.WHITE);
+            num.setTypeface(Theme.MEDIUM);
+        }else if(selected){
             num.setBackground(Theme.oval(Theme.PRIMARY));
             num.setTextColor(Color.WHITE);
             num.setTypeface(Theme.MEDIUM);
-        }else if(value==dayStart(System.currentTimeMillis())){
+        }else if(today){
             GradientDrawable ring=Theme.oval(Color.TRANSPARENT);
-            ring.setStroke(Math.max(1,dp(1)),Theme.PRIMARY);
+            ring.setStroke(Math.max(1,dp(1.5f)),Theme.PRIMARY);
             num.setBackground(ring);
             num.setTextColor(Theme.PRIMARY);
             num.setTypeface(Theme.MEDIUM);
@@ -1136,20 +1264,22 @@ public class MainActivity extends ScreenActivity {
         LinearLayout row=ui.row();
         row.setMinimumHeight(dp(60));
         row.setPadding(dp(Theme.ROW_PAD),dp(Theme.SPACE_12),dp(Theme.ROW_PAD),dp(Theme.SPACE_12));
-        TextView t=ui.type(clock(time),Theme.T_CALLOUT);
+        TextView t=Theme.tnum(ui.type(clock(time),Theme.T_CALLOUT));
         t.setTypeface(Theme.MEDIUM);
-        t.setFontFeatureSettings("tnum");
-        t.setTextColor(plan?Theme.PRIMARY:Theme.INK_3);
-        row.addView(t,new LinearLayout.LayoutParams(dp(56),-2));
+        t.setSingleLine(true);
+        t.setMinWidth(dp(52));
+        t.setTextColor(plan?Theme.PRIMARY:Theme.INK_2);
+        row.addView(t,margins(-2,-2,0,0,Theme.SPACE_12,0));
         LinearLayout copy=ui.col();
         TextView name=ui.type(title,Theme.T_BODY);
         name.setTypeface(Theme.MEDIUM);
-        name.setMaxLines(1);
+        name.setMaxLines(2);
         name.setEllipsize(TextUtils.TruncateAt.END);
         copy.addView(name);
-        copy.addView(ui.type(subtitle,Theme.T_CAPTION),margins(-1,-2,0,2,0,0));
+        TextView sub=Theme.tnum(ui.type(subtitle,Theme.T_CAPTION));
+        sub.setTextColor(Theme.INK_2);
+        copy.addView(sub,margins(-1,-2,0,2,0,0));
         row.addView(copy,WordUi.weight());
-        Theme.applyRipple(row,null,Theme.RIPPLE_LIGHT);
         clickable(row,v->details(id),.985f);
         group.addView(row,WordUi.lp());
     }
@@ -1406,11 +1536,15 @@ public class MainActivity extends ScreenActivity {
         ui.section(content,"复习统计",null);
         LinearLayout card=ui.card();
 
+        // Count-up plays only on the very first visit to 我的; re-entering the tab or refreshing stays static.
+        boolean playCount=animateNumbers&&!statsCountPlayed;
+        if(playCount)statsCountPlayed=true;
+
         LinearLayout stats=ui.row();
         stats.setGravity(Gravity.TOP);
-        stat(stats,total,"完成轮次");
-        stat(stats,counts.size(),"活跃天数");
-        stat(stats,streak,"连续天数");
+        stat(stats,total,"完成轮次",playCount);
+        stat(stats,counts.size(),"活跃天数",playCount);
+        stat(stats,streak,"连续天数",playCount);
         card.addView(stats,WordUi.lp());
 
         // 12 weeks, Monday-first rows, current week last.
@@ -1440,30 +1574,43 @@ public class MainActivity extends ScreenActivity {
         }
         card.addView(grid,margins(-1,-2,0,Theme.SPACE_20,0,0));
 
-        LinearLayout foot=ui.row();
-        TextView caption=Theme.tnum(ui.type("完成 "+recentRounds+" 轮 · 活跃 "+recentDays+" 天 · 最近 12 周",Theme.T_CAPTION));
-        foot.addView(caption,WordUi.weight());
-        foot.addView(ui.type("少",Theme.T_CAPTION),margins(-2,-2,Theme.SPACE_8,0,Theme.SPACE_4,0));
+        // Summary stays on its own full-width line (starting with "完成 N 轮") so 360dp @ 1.3x never crowds the legend.
+        TextView caption=Theme.tnum(ui.type("完成 "+recentRounds+" 轮 · 活跃 "+recentDays+" 天",Theme.T_CAPTION));
+        caption.setTextColor(Theme.INK_2);
+        card.addView(caption,margins(-1,-2,0,Theme.SPACE_12,0,0));
+
+        LinearLayout legend=ui.row();
+        legend.setContentDescription("最近 12 周热力图图例，从 0 轮到 4 轮及以上");
+        TextView range=Theme.tnum(ui.type("最近 12 周",Theme.T_CAPTION));
+        range.setTextColor(Theme.INK_2);
+        legend.addView(range,WordUi.weight());
+        TextView less=ui.type("少",Theme.T_CAPTION);
+        less.setTextColor(Theme.INK_2);
+        legend.addView(less,margins(-2,-2,Theme.SPACE_8,0,Theme.SPACE_4,0));
         for(int n:new int[]{0,1,2,4}){
             View swatch=new View(this);
-            swatch.setBackground(Theme.shape(this,heat(n),2));
-            foot.addView(swatch,margins(dp2(10),dp2(10),1,0,1,0));
+            swatch.setBackground(n==0?Theme.shape(this,heat(n),2,Theme.HAIRLINE,1):Theme.shape(this,heat(n),2));
+            swatch.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            legend.addView(swatch,margins(dp2(10),dp2(10),2,0,2,0));
         }
-        foot.addView(ui.type("多",Theme.T_CAPTION),margins(-2,-2,Theme.SPACE_4,0,0,0));
-        card.addView(foot,margins(-1,-2,0,Theme.SPACE_12,0,0));
+        TextView more=ui.type("多",Theme.T_CAPTION);
+        more.setTextColor(Theme.INK_2);
+        legend.addView(more,margins(-2,-2,Theme.SPACE_4,0,0,0));
+        card.addView(legend,margins(-1,-2,0,Theme.SPACE_4,0,0));
         content.addView(card,WordUi.lp());
     }
 
     private static int heat(int n){return n==0?Theme.SUNK:n==1?Theme.PRIMARY_SOFT:n<4?Theme.PRIMARY_TINT:Theme.PRIMARY;}
 
-    private void stat(LinearLayout parent,int value,String label){
+    private void stat(LinearLayout parent,int value,String label,boolean playCount){
         LinearLayout col=ui.col();
-        TextView number=ui.type("0",Theme.T_DISPLAY);
-        number.setTextSize(28);
-        number.setFontFeatureSettings("tnum");
-        if(animateNumbers)Motion.count(number,value,"");else number.setText(String.valueOf(value));
+        TextView number=Theme.tnum(ui.type("0",Theme.T_TITLE));
+        number.setMaxLines(1);
+        if(playCount)Motion.count(number,value,"");else number.setText(String.valueOf(value));
         col.addView(number);
-        col.addView(ui.type(label,Theme.T_CAPTION),margins(-2,-2,0,2,0,0));
+        TextView labelView=ui.type(label,Theme.T_CAPTION);
+        labelView.setTextColor(Theme.INK_2);
+        col.addView(labelView,margins(-2,-2,0,2,0,0));
         parent.addView(col,WordUi.weight());
     }
 
@@ -1502,14 +1649,6 @@ public class MainActivity extends ScreenActivity {
     }
 
     private void categoryPage(){
-        LinearLayout head=ui.row();
-        head.setMinimumHeight(dp(Theme.TOP_BAR));
-        ImageButton back=ui.iconButton(R.drawable.ic_arrow_left,"返回设置目录",v->leaveSettingsCategory());
-        head.addView(back,margins(dp2(Theme.TOUCH),dp2(Theme.TOUCH),-Theme.SPACE_16,0,0,0));
-        TextView title=ui.type(settingNames()[settingsCategory],Theme.T_HEADLINE);
-        head.addView(title,margins(0,-2,Theme.SPACE_4,0,0,0));
-        ((LinearLayout.LayoutParams)title.getLayoutParams()).weight=1;
-        content.addView(head,WordUi.lp());
         if(settingsCategory==0)intervalSettings();
         else if(settingsCategory==1)reviewSettings();
         else if(settingsCategory==2)soundSettings();
@@ -1542,8 +1681,8 @@ public class MainActivity extends ScreenActivity {
         long n;
         try{n=Long.parseLong(field.getText().toString().trim());}catch(Exception e){n=-1;}
         if(n<1||n>5256000){hint.setText("请输入 1–5256000 分钟");hint.setTextColor(Theme.DANGER);return;}
-        if(n==fallback){hint.setText("默认 "+prettyMinutes(fallback));hint.setTextColor(Theme.INK_3);}
-        else{hint.setText("= "+prettyMinutes(n)+" · 默认 "+prettyMinutes(fallback));hint.setTextColor(Theme.INK_2);}
+        if(n==fallback){hint.setText("默认 "+prettyMinutes(fallback));hint.setTextColor(Theme.INK_2);}
+        else{hint.setText("= "+prettyMinutes(n)+" · 默认 "+prettyMinutes(fallback));hint.setTextColor(Theme.PRIMARY);}
     }
 
     private void intervalSettings(){
@@ -1558,10 +1697,10 @@ public class MainActivity extends ScreenActivity {
             line.setMinimumHeight(dp(64));
             line.setPadding(dp(Theme.ROW_PAD),dp(10),dp(Theme.SPACE_12),dp(10));
             LinearLayout label=ui.col();
-            TextView stage=ui.type(names[i],Theme.T_BODY);
+            TextView stage=Theme.tnum(ui.type(names[i],Theme.T_BODY));
             stage.setTypeface(Theme.MEDIUM);
             label.addView(stage);
-            TextView hint=ui.type("",Theme.T_CAPTION);
+            TextView hint=Theme.tnum(ui.type("",Theme.T_CAPTION));
             label.addView(hint,margins(-1,-2,0,2,0,0));
             line.addView(label,WordUi.weight());
             EditText field=numberInput(values[i]);
@@ -1569,7 +1708,7 @@ public class MainActivity extends ScreenActivity {
             long fallback=Long.parseLong(defaults[i]);
             describeInterval(hint,field,fallback);
             onText(field,()->describeInterval(hint,field,fallback));
-            line.addView(field,margins(dp2(88),dp2(42),Theme.SPACE_12,0,0,0));
+            line.addView(field,margins(dp2(88),dp2(Theme.TOUCH),Theme.SPACE_12,0,0,0));
             group.addView(line,WordUi.lp());
         }
         content.addView(group,WordUi.lp());
@@ -1588,8 +1727,8 @@ public class MainActivity extends ScreenActivity {
         TextView toggleTitle=ui.type("自定义间隔",Theme.T_BODY);
         toggleTitle.setTypeface(Theme.MEDIUM);
         toggle.addView(toggleTitle,WordUi.weight());
-        TextView count=ui.type(stored.size()+" 轮",Theme.T_CALLOUT);
-        count.setTextColor(Theme.INK_3);
+        TextView count=Theme.tnum(ui.type(stored.size()+" 轮",Theme.T_CALLOUT));
+        count.setTextColor(Theme.INK_2);
         toggle.addView(count);
         ImageView chevron=ui.icon(R.drawable.ic_chevron_down,Theme.INK_3);
         toggle.addView(chevron,margins(dp2(Theme.ICON_SMALL),dp2(Theme.ICON_SMALL),Theme.SPACE_8,0,0,0));
@@ -1601,14 +1740,16 @@ public class MainActivity extends ScreenActivity {
         LinearLayout extraList=ui.col();
         extraBody.addView(extraList,WordUi.lp());
         Runnable recount=()->count.setText(extras.size()+" 轮");
-        for(long n:stored)addExtra(extraList,extras,n,false,recount);
-        extraBody.addView(ui.tonalButton("添加复习间隔",R.drawable.ic_plus,v->addExtra(extraList,extras,20160,true,recount)),margins(-1,-2,0,Theme.SPACE_8,Theme.SPACE_8,0));
+        for(long n:stored)addExtra(extraGroup,extraList,extras,n,false,recount);
+        extraBody.addView(ui.tonalButton("添加复习间隔",R.drawable.ic_plus,v->addExtra(extraGroup,extraList,extras,20160,true,recount)),margins(-1,-2,0,Theme.SPACE_8,Theme.SPACE_8,0));
         TextView extraNote=ui.type("依次排在第 7（或第 8）轮之后，每行一个间隔。",Theme.T_CAPTION);
         extraBody.addView(extraNote,margins(-1,-2,Theme.SPACE_4,Theme.SPACE_8,0,0));
         extraGroup.addView(extraBody,WordUi.lp());
+        toggle.setContentDescription("展开自定义间隔");
         clickable(toggle,v->{
             boolean open=extraBody.getVisibility()!=View.VISIBLE;
-            Motion.layout(content);
+            toggle.setContentDescription(open?"收起自定义间隔":"展开自定义间隔");
+            Motion.layout(extraGroup);
             extraBody.setVisibility(open?View.VISIBLE:View.GONE);
             Motion.rotate(chevron,open?180:0);
             recount.run();
@@ -1662,14 +1803,14 @@ public class MainActivity extends ScreenActivity {
         return value*factor;
     }
 
-    private void addExtra(LinearLayout container,List<EditText> fields,long minutes,boolean animate,Runnable changed){
+    private void addExtra(LinearLayout animRoot,LinearLayout container,List<EditText> fields,long minutes,boolean animate,Runnable changed){
         if(fields.size()>=100){error("最多添加 100 个自定义间隔");return;}
         LinearLayout line=ui.row();
         line.setPadding(0,dp(Theme.SPACE_6),0,dp(Theme.SPACE_6));
         int selection=minutes%1440==0?2:minutes%60==0?1:0;
         EditText field=numberInput(String.valueOf(minutes/(selection==2?1440:selection==1?60:1)));
         field.setHint("间隔");
-        line.addView(field,new LinearLayout.LayoutParams(dp(72),dp(42)));
+        line.addView(field,new LinearLayout.LayoutParams(dp(68),dp(Theme.TOUCH)));
         Segmented unit=ui.segmented(new String[]{"分钟","小时","天"},selection,null);
         field.setTag(unit);
         line.addView(unit,margins(0,-2,Theme.SPACE_8,0,0,0));
@@ -1677,14 +1818,14 @@ public class MainActivity extends ScreenActivity {
         ImageButton remove=ui.iconButton(R.drawable.ic_x,"删除此间隔",null);
         remove.setImageTintList(ColorStateList.valueOf(Theme.INK_3));
         remove.setOnClickListener(v->{
-            Motion.layout(content);
+            Motion.layout(animRoot);
             container.removeView(line);
             fields.remove(field);
             changed.run();
         });
-        line.addView(remove,margins(dp2(44),dp2(44),Theme.SPACE_4,0,0,0));
+        line.addView(remove,margins(dp2(Theme.TOUCH),dp2(Theme.TOUCH),Theme.SPACE_4,0,0,0));
         fields.add(field);
-        if(animate)Motion.layout(content);
+        if(animate)Motion.layout(animRoot);
         container.addView(line,WordUi.lp());
         changed.run();
     }
@@ -1754,9 +1895,16 @@ public class MainActivity extends ScreenActivity {
         LinearLayout feedback=ui.group();
         Switch feedbackSound=ui.switchRow(feedback,"复习确认音效","在“记得”“忘记了”和完成本轮时播放",prefs.getBoolean("feedbackSound",true));
         LinearLayout previews=ui.row();
-        previews.setPadding(dp(Theme.ROW_PAD),0,dp(Theme.ROW_PAD),dp(Theme.SPACE_16));
-        previews.addView(ui.quietPill("试听：记得",R.drawable.ic_volume_2,v->interaction.preview(this,Feedback.KNOWN)),new LinearLayout.LayoutParams(-2,dp(Theme.BUTTON_SMALL)));
-        previews.addView(ui.quietPill("试听：忘记了",R.drawable.ic_volume_2,v->interaction.preview(this,Feedback.RETRY)),margins(-2,dp2(Theme.BUTTON_SMALL),Theme.SPACE_8,0,0,0));
+        previews.setPadding(dp(Theme.ROW_PAD),0,dp(Theme.ROW_PAD),dp(Theme.SPACE_12));
+        Button knownPreview=ui.quietActionPill("试听：记得",R.drawable.ic_volume_2,v->interaction.preview(this,Feedback.KNOWN));
+        knownPreview.setPadding(dp(10),0,dp(10),0);
+        LinearLayout.LayoutParams kp=new LinearLayout.LayoutParams(0,-2,1f);
+        previews.addView(knownPreview,kp);
+        Button retryPreview=ui.quietActionPill("试听：忘记了",R.drawable.ic_volume_2,v->interaction.preview(this,Feedback.RETRY));
+        retryPreview.setPadding(dp(10),0,dp(10),0);
+        LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(0,-2,1.14f);
+        rp.leftMargin=dp(Theme.SPACE_8);
+        previews.addView(retryPreview,rp);
         feedback.addView(previews,WordUi.lp());
         Switch haptic=ui.switchRow(feedback,"卡片交互触感",null,prefs.getBoolean("haptic",true));
         // The pref is written only when leaving this page. Decide from the switch's current
@@ -1767,7 +1915,7 @@ public class MainActivity extends ScreenActivity {
             else if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL)Feedback.releasePress(v);
             return false;
         });
-        haptic.setOnCheckedChangeListener((b,on)->{if(on&&!Feedback.held())b.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK);});
+        haptic.setOnCheckedChangeListener((b,on)->Feedback.tickToggle(b,on));
         Switch reminderSound=ui.switchRow(feedback,"到期通知使用声音",null,prefs.getBoolean("reminderSound",true));
         content.addView(feedback,WordUi.lp());
         ui.note(content,"到期通知使用系统通知声音，仍受系统静音与勿扰设置影响。");
@@ -1879,6 +2027,7 @@ public class MainActivity extends ScreenActivity {
         name.setEllipsize(TextUtils.TruncateAt.END);
         copy.addView(name);
         TextView meta=ui.type(AiSettings.describe(config),Theme.T_CAPTION);
+        meta.setTextColor(Theme.INK_2);
         meta.setMaxLines(2);
         meta.setEllipsize(TextUtils.TruncateAt.END);
         copy.addView(meta,margins(-1,-2,0,2,0,0));
@@ -2248,8 +2397,10 @@ public class MainActivity extends ScreenActivity {
                 if(!q.isEmpty()&&!id.toLowerCase(Locale.ROOT).contains(q))continue;
                 if(shown>=80){hidden++;continue;}
                 shown++;
+                ui.divide(list,0);
                 TextView row=ui.type(id,Theme.T_BODY);
-                row.setMinHeight(dp(48));
+                row.setMinHeight(dp(Theme.ROW_HEIGHT));
+                row.setMinimumHeight(dp(Theme.ROW_HEIGHT));
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setPadding(0,dp(Theme.SPACE_8),0,dp(Theme.SPACE_8));
                 if(id.equals(current)){row.setTextColor(Theme.PRIMARY);row.setTypeface(Theme.MEDIUM);}
@@ -2294,12 +2445,12 @@ public class MainActivity extends ScreenActivity {
         name.setTypeface(Theme.MEDIUM);
         copy.addView(name);
         TextView state=ui.type(status,Theme.T_CAPTION);
-        state.setTextColor(ok?Theme.INK_3:Theme.WARN);
+        state.setTextColor(ok?Theme.INK_2:Theme.WARN);
         copy.addView(state,margins(-1,-2,0,2,0,0));
         row.addView(copy,WordUi.weight());
         if(action!=null){
-            Button button=ok?ui.quietPill(action,0,click):ui.pill(action,0,click);
-            row.addView(button,margins(-2,dp2(Theme.BUTTON_SMALL),Theme.SPACE_12,0,0,0));
+            Button button=ok?ui.quietActionPill(action,0,click):ui.actionPill(action,0,click);
+            row.addView(button,margins(-2,-2,Theme.SPACE_12,0,0,0));
         }
         group.addView(row,WordUi.lp());
         return state;
@@ -2312,6 +2463,9 @@ public class MainActivity extends ScreenActivity {
         EditText title=ui.input("例如：英语第十二课","");
         title.setSingleLine(true);
         form.addView(title,WordUi.lp());
+        TextView titleErr=WordUi.fieldErrorView(this);
+        form.addView(titleErr,WordUi.lp());
+        onText(title,()->{if(titleErr.getVisibility()==View.VISIBLE&&!title.getText().toString().trim().isEmpty())WordUi.setFieldError(title,titleErr,null,false);});
         fieldLabel(form,"备注",Theme.SPACE_16);
         EditText description=ui.input("可选","");
         description.setSingleLine(true);
@@ -2330,7 +2484,7 @@ public class MainActivity extends ScreenActivity {
         sheet.secondary("取消",null);
         sheet.primaryIf("创建任务",()->{
             String name=title.getText().toString().trim();
-            if(name.isEmpty()){title.setError("请输入任务名称");title.requestFocus();Feedback.tick(title);return false;}
+            if(name.isEmpty()){WordUi.setFieldError(title,titleErr,"请输入任务名称",true);title.requestFocus();return false;}
             try{
                 List<Long> plan=IntervalPlan.active(Store.prefs(this).getString("intervals",Store.DEFAULT_INTERVALS),optional.isChecked(),Store.prefs(this).getString("extraIntervals",""));
                 JSONArray schedule=new JSONArray();
@@ -2431,7 +2585,7 @@ public class MainActivity extends ScreenActivity {
             Alarms.cancel(this,id);
             Alarms.schedule(this,t);
             renderAtScroll();
-            toast("已安排到 "+date(next));
+            toast("已安排到 "+when(next));
         }catch(Exception e){error("延期失败："+e.getMessage());}
     }
 
@@ -2441,7 +2595,7 @@ public class MainActivity extends ScreenActivity {
         int stage=task.optInt("stage"),total=totalRounds(task);
         boolean done=task.optBoolean("done");
         boolean overdue=!done&&task.optLong("due")<=System.currentTimeMillis();
-        String progress=done?"已完成全部 "+total+" 轮":"第 "+(stage+1)+" 轮 · 下次 "+when(task.optLong("due"));
+        String progress=done?"已完成全部 "+total+" 轮":"第 "+(stage+1)+" / "+total+" 轮 · 下次 "+when(task.optLong("due"));
 
         if(wordCount(task)>0){
             Sheet sheet=new Sheet(this).title(task.optString("title")).message(wordCount(task)+" 个单词 · "+progress);
@@ -2491,9 +2645,9 @@ public class MainActivity extends ScreenActivity {
         LinearLayout row=ui.row();
         row.setMinimumHeight(dp(36));
         TextView l=ui.type(label,Theme.T_CALLOUT);
-        l.setTextColor(Theme.INK_3);
+        l.setTextColor(Theme.INK_2);
         row.addView(l,new LinearLayout.LayoutParams(dp(76),-2));
-        TextView v=ui.type(value,Theme.T_CALLOUT);
+        TextView v=Theme.tnum(ui.type(value,Theme.T_CALLOUT));
         v.setTextColor(Theme.INK);
         row.addView(v,WordUi.weight());
         parent.addView(row,margins(-1,-2,0,Theme.SPACE_8,0,0));
@@ -2503,7 +2657,7 @@ public class MainActivity extends ScreenActivity {
         LinearLayout list=ui.col();
         if(history==null||history.length()==0){
             TextView none=ui.type(empty,Theme.T_CALLOUT);
-            none.setTextColor(Theme.INK_3);
+            none.setTextColor(Theme.INK_2);
             none.setPadding(0,dp(Theme.SPACE_8),0,dp(Theme.SPACE_8));
             list.addView(none);
             return list;
@@ -2518,10 +2672,9 @@ public class MainActivity extends ScreenActivity {
             }
             LinearLayout row=ui.row();
             row.setMinimumHeight(dp(44));
-            TextView round=ui.type("第 "+item.optInt("stage")+" 轮",Theme.T_BODY);
+            TextView round=Theme.tnum(ui.type("第 "+item.optInt("stage")+" 轮",Theme.T_BODY));
             row.addView(round,WordUi.weight());
-            TextView at=ui.type(date(item.optLong("at")),Theme.T_CALLOUT);
-            at.setFontFeatureSettings("tnum");
+            TextView at=Theme.tnum(ui.type(date(item.optLong("at")),Theme.T_CALLOUT));
             row.addView(at);
             list.addView(row,WordUi.lp());
         }
@@ -2536,6 +2689,9 @@ public class MainActivity extends ScreenActivity {
         title.setSingleLine(true);
         title.setSelection(title.getText().length());
         form.addView(title,WordUi.lp());
+        TextView titleErr=WordUi.fieldErrorView(this);
+        form.addView(titleErr,WordUi.lp());
+        onText(title,()->{if(titleErr.getVisibility()==View.VISIBLE&&!title.getText().toString().trim().isEmpty())WordUi.setFieldError(title,titleErr,null,false);});
         TextView failure=inlineError();
         form.addView(failure,margins(-1,-2,Theme.SPACE_4,Theme.SPACE_8,0,0));
         Sheet sheet=new Sheet(this).title("重命名").message("只改名称。单词、复习计划和历史记录都保留。").content(form);
@@ -2550,9 +2706,8 @@ public class MainActivity extends ScreenActivity {
                 toast("已改名为「"+name+"」");
                 return true;
             }catch(IllegalArgumentException e){
-                title.setError(e.getMessage());
+                WordUi.setFieldError(title,titleErr,e.getMessage(),true);
                 title.requestFocus();
-                Feedback.tick(title);
                 return false;
             }catch(Exception e){
                 showInline(failure,"未能保存："+e.getMessage());
@@ -2586,17 +2741,5 @@ public class MainActivity extends ScreenActivity {
         Alarms.cancel(this,id);
         renderAtScroll();
         toast(title.isEmpty()?"任务已删除":"已删除「"+title+"」");
-    }
-
-    private void confirmExit(){
-        if(Store.prefs(this).getBoolean("skipSettingsExitPrompt",false)){finish();return;}
-        CheckBox dontRemind=checkBox("不再提示");
-        new Sheet(this).title("保存设置并退出？").message("设置分类离开时已自动保存；退出前会再次写入设置。").content(dontRemind)
-                .secondary("继续设置",null)
-                .primary("保存并退出",()->{
-                    if(!Store.prefs(this).edit().putBoolean("skipSettingsExitPrompt",dontRemind.isChecked()).commit()){error("保存失败，仍留在应用中");return;}
-                    finish();
-                })
-                .show();
     }
 }

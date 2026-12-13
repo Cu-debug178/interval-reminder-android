@@ -26,8 +26,10 @@ public final class VoiceSettingsActivity extends ScreenActivity {
     private WordUi ui;
     private SpeechManager speech;
     private Segmented rate;
-    private TextView rateCaption;
+    private TextView rateCaption,previewErr;
     private EditText key,base,model,previewText;
+    private Button previewBtn;
+    private boolean previewing;
     private int voiceIndex;
     private final ArrayList<Option> options=new ArrayList<>();
     private static final class Option {
@@ -38,7 +40,10 @@ public final class VoiceSettingsActivity extends ScreenActivity {
     @Override public void onCreate(Bundle state){super.onCreate(state);ui=new WordUi(this);speech=new SpeechManager(this);show();}
 
     private void show(){
+        speech.stop();
+        previewing=false;
         ui.start("朗读声音与语速");
+        Notice.setBottomOffset(this,84);
         ui.note(ui.body,"单词、例句和复习朗读共用这里的音色。系统声音可以离线使用；MiMo 与克隆音色需要语音 Key。");
         buildOptions();
         Option current=options.get(voiceIndex);
@@ -53,7 +58,8 @@ public final class VoiceSettingsActivity extends ScreenActivity {
         int savedRate=SpeechSettings.rateIndex(Store.prefs(this).getInt("speechRate",2));
         rate=ui.segmented(RATE_SHORT,savedRate,index->rateCaption.setText(SpeechSettings.RATE_LABELS[SpeechSettings.rateIndex(index)]));
         ui.body.addView(rate,WordUi.lp());
-        rateCaption=ui.type(SpeechSettings.RATE_LABELS[savedRate],Theme.T_CAPTION);
+        rateCaption=Theme.tnum(ui.type(SpeechSettings.RATE_LABELS[savedRate],Theme.T_CAPTION));
+        rateCaption.setTextColor(Theme.INK_2);
         rateCaption.setPadding(ui.dp(Theme.SPACE_4),ui.dp(Theme.SPACE_8),ui.dp(Theme.SPACE_4),0);
         ui.body.addView(rateCaption,WordUi.lp());
 
@@ -85,16 +91,28 @@ public final class VoiceSettingsActivity extends ScreenActivity {
         model=ui.field("预置音色模型",VoiceStore.model(this),1);
         model.setSingleLine(true);
         previewText=ui.field("英文试听文本","Learning a little every day makes a difference.",2);
+        previewErr=WordUi.fieldErrorView(this);
+        ui.body.addView(previewErr,WordUi.lp());
+        previewText.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int st,int c,int a){}
+            public void onTextChanged(CharSequence s,int st,int b,int c){
+                if(previewErr.getVisibility()==View.VISIBLE&&s.toString().trim().length()>0)WordUi.setFieldError(previewText,previewErr,null,false);
+            }
+            public void afterTextChanged(Editable e){}
+        });
         ui.note(ui.body,"预置音色是 Mia、Chloe、Milo、Dean。克隆音色使用 mimo-v2.5-tts-voiceclone，并带上本机参考音频。");
 
         ui.gap(ui.body,Theme.SPACE_8);
-        ui.body.addView(ui.textButton("清空语音缓存（"+String.format(java.util.Locale.CHINA,"%.1f",SpeechManager.cacheSize(this)/1024f/1024f)+" MB）",v->{
+        Button clearCacheBtn=ui.textButton("清空语音缓存（"+String.format(java.util.Locale.CHINA,"%.1f",SpeechManager.cacheSize(this)/1024f/1024f)+" MB）",v->{
             long freed=SpeechManager.clearCache(this);
             ui.toast("已释放 "+String.format(java.util.Locale.CHINA,"%.1f",freed/1024f/1024f)+" MB");
             show();
-        }));
+        });
+        Theme.tnum(clearCacheBtn);
+        ui.body.addView(clearCacheBtn);
         ui.body.addView(ui.dangerTextButton("清除 MiMo 语音 Key",v->{AiSecrets.clearVoice(this);key.setText("");ui.toast("语音 Key 已清除");}));
-        ui.pinPair(ui.secondaryButton("试听",v->preview()),ui.primaryButton("保存",v->{if(save())ui.toast("朗读设置已保存");}));
+        previewBtn=ui.secondaryButton("试听",v->preview());
+        ui.pinPair(previewBtn,ui.primaryButton("保存",v->{if(save())ui.toast("朗读设置已保存");}));
     }
 
     private void buildOptions(){
@@ -152,13 +170,51 @@ public final class VoiceSettingsActivity extends ScreenActivity {
     }
 
     private void preview(){
+        if(previewing)return;
+        String sample=previewText==null?"":previewText.getText().toString().trim();
+        if(sample.isEmpty()){
+            if(previewText!=null&&previewErr!=null){WordUi.setFieldError(previewText,previewErr,"请输入英文试听文本",true);previewText.requestFocus();}
+            else ui.error("请输入英文试听文本");
+            return;
+        }
         if(!save())return;
         Option option=options.get(voiceIndex);
-        speech.speak(previewText.getText().toString(),"preview",option.provider,option.id,rate.getSelectedItemPosition());
+        startPreview(sample,option.provider,option.id,rate.getSelectedItemPosition());
     }
 
     private void previewProfile(JSONObject profile){
-        speech.speak(previewText==null?"Learning a little every day makes a difference.":previewText.getText().toString(),"preview",VoiceStore.MIMO,profile.optString("id"),rate==null?Store.prefs(this).getInt("speechRate",2):rate.getSelectedItemPosition());
+        if(previewing)return;
+        String sample=previewText==null?"Learning a little every day makes a difference.":previewText.getText().toString().trim();
+        if(sample.isEmpty())sample="Learning a little every day makes a difference.";
+        int rateIdx=rate==null?Store.prefs(this).getInt("speechRate",2):rate.getSelectedItemPosition();
+        startPreview(sample,VoiceStore.MIMO,profile.optString("id"),rateIdx);
+    }
+
+    /**
+     * Drives previewBtn loading state and guards duplicate taps across both MiMo synthesis and
+     * system TTS playback. SpeechManager guarantees onDone/onError (with a 20s safety timeout).
+     */
+    private void startPreview(String sample,String provider,String id,int rateIdx){
+        previewing=true;
+        WordUi.setLoading(previewBtn,true,"准备中…");
+        speech.speak(sample,"preview",provider,id,rateIdx,new SpeechManager.Listener(){
+            @Override public void onState(String label){
+                if(!isFinishing()&&!isDestroyed()&&previewing)WordUi.setLoading(previewBtn,true,label);
+            }
+            @Override public void onDone(){
+                finishPreview();
+            }
+            @Override public void onError(String message,boolean fellBack){
+                if(!isFinishing()&&!isDestroyed())ui.error(message);
+                if(fellBack&&previewing)WordUi.setLoading(previewBtn,true,"朗读中…");
+                else finishPreview();
+            }
+        });
+    }
+
+    private void finishPreview(){
+        previewing=false;
+        if(!isFinishing()&&!isDestroyed())WordUi.setLoading(previewBtn,false);
     }
 
     private boolean save(){
@@ -219,6 +275,6 @@ public final class VoiceSettingsActivity extends ScreenActivity {
             }).show();
     }
 
-    @Override protected void onPause(){speech.stop();super.onPause();}
-    @Override protected void onDestroy(){speech.shutdown();super.onDestroy();}
+    @Override protected void onPause(){speech.stop();finishPreview();super.onPause();}
+    @Override protected void onDestroy(){previewing=false;speech.shutdown();super.onDestroy();}
 }

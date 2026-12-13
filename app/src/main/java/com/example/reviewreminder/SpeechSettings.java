@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
 import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 import android.speech.tts.Voice;
 import android.view.Gravity;
 import android.view.View;
@@ -43,12 +44,15 @@ final class SpeechSettings {
     private final Segmented rate;
     private final TextView status,rateDetail,voiceName,voiceDetail;
     private final LinearLayout voiceRow;
-    private final Button save,cancel;
+    private final Button save,cancel,preview;
     private final ArrayList<Voice> choices=new ArrayList<>();
     /** 0 = system default English voice, i+1 = choices.get(i) — same as the old Spinner position. */
     private int voiceIndex;
     private TextToSpeech engine;
-    private boolean ready,closed;
+    private boolean ready,closed,previewing;
+    private int previewTicket;
+    private final Handler main=new Handler(Looper.getMainLooper());
+    private Runnable previewTimeout;
 
     private SpeechSettings(Activity activity){
         this.activity=activity;
@@ -68,6 +72,7 @@ final class SpeechSettings {
         voiceName.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         voiceCopy.addView(voiceName);
         voiceDetail=ui.type("",Theme.T_CAPTION);
+        voiceDetail.setTextColor(Theme.INK_2);
         voiceDetail.setVisibility(View.GONE);
         voiceCopy.addView(voiceDetail);
         voiceRow.addView(voiceCopy,WordUi.weight());
@@ -84,6 +89,7 @@ final class SpeechSettings {
         form.addView(voiceRow,WordUi.lp());
 
         status=ui.type("正在读取设备语音…",Theme.T_CAPTION);
+        status.setTextColor(Theme.INK_2);
         status.setPadding(dp(Theme.SPACE_4),dp(Theme.SPACE_8),dp(Theme.SPACE_4),0);
         form.addView(status,WordUi.lp());
 
@@ -94,15 +100,17 @@ final class SpeechSettings {
         int savedRate=rateIndex(Store.prefs(activity).getInt("speechRate",2));
         rate=ui.segmented(RATE_SHORT,savedRate,index->describeRate());
         form.addView(rate,WordUi.lp());
-        rateDetail=ui.type("",Theme.T_CAPTION);
+        rateDetail=Theme.tnum(ui.type("",Theme.T_CAPTION));
+        rateDetail.setTextColor(Theme.INK_2);
         rateDetail.setPadding(dp(Theme.SPACE_4),dp(Theme.SPACE_8),dp(Theme.SPACE_4),0);
         form.addView(rateDetail,WordUi.lp());
         describeRate();
 
         // ── Preview & system settings ──
         LinearLayout tools=ui.row();
-        Button preview=ui.quietPill("试听",R.drawable.ic_volume_2,v->preview());
+        preview=ui.quietActionPill("试听",R.drawable.ic_volume_2,v->preview());
         preview.setContentDescription("试听：remember");
+        WordUi.enable(preview,false);
         tools.addView(preview,new LinearLayout.LayoutParams(-2,-2));
         tools.addView(new View(activity),WordUi.weight());
         Button system=ui.textButton("系统语音设置",v->{
@@ -126,6 +134,8 @@ final class SpeechSettings {
         dialog=sheet.dialog;
         sheet.onDismiss(()->{
             closed=true;
+            cancelPreviewTimeout();
+            previewing=false;
             if(engine!=null){
                 engine.stop();
                 engine.shutdown();
@@ -139,7 +149,7 @@ final class SpeechSettings {
             closed=true;
             return;
         }
-        engine=new TextToSpeech(activity,result->new Handler(Looper.getMainLooper()).post(()->initialized(result)));
+        engine=new TextToSpeech(activity,result->main.post(()->initialized(result)));
     }
 
     static void show(Activity activity){new SpeechSettings(activity);}
@@ -187,6 +197,21 @@ final class SpeechSettings {
             return;
         }
         ready=true;
+        engine.setOnUtteranceProgressListener(new UtteranceProgressListener(){
+            @Override public void onStart(String utteranceId){}
+            @Override public void onDone(String utteranceId){
+                int t=parseTicket(utteranceId);
+                main.post(()->{if(!closed&&t==previewTicket)finishPreview();});
+            }
+            @Override public void onError(String utteranceId){
+                int t=parseTicket(utteranceId);
+                main.post(()->{if(!closed&&t==previewTicket){finishPreview();inline("英文语音朗读失败，请检查系统语音引擎");}});
+            }
+            @Override public void onError(String utteranceId,int errorCode){
+                int t=parseTicket(utteranceId);
+                main.post(()->{if(!closed&&t==previewTicket){finishPreview();inline("英文语音朗读失败，请检查系统语音引擎");}});
+            }
+        });
         if(engine.getVoices()!=null){
             for(Voice voice:engine.getVoices())if(voice.getLocale()!=null&&"en".equals(voice.getLocale().getLanguage()))choices.add(voice);
         }
@@ -201,8 +226,9 @@ final class SpeechSettings {
         for(int i=0;i<choices.size();i++)if(choices.get(i).getName().equals(saved))selected=i+1;
         voiceIndex=selected;
         WordUi.enable(voiceRow,true);
+        WordUi.enable(preview,true);
         describeVoice();
-        status.setTextColor(Theme.INK_3);
+        status.setTextColor(Theme.INK_2);
         status.setText(!saved.isEmpty()&&selected==0
                 ?"已选声音不可用，当前回退到系统默认；保存将更新选择。"
                 :"声音由系统语音引擎提供，联网声音可能不可用。");
@@ -241,13 +267,45 @@ final class SpeechSettings {
     }
 
     private void preview(){
+        if(previewing)return;
         if(!ready||engine==null){
             inline("英文语音尚不可用");
             return;
         }
         int index=voiceIndex;
         String name=index>0&&index<=choices.size()?choices.get(index-1).getName():"";
-        if(configure(engine,name,rate.getSelectedItemPosition()))engine.speak("remember",TextToSpeech.QUEUE_FLUSH,null,"preview");
+        if(!configure(engine,name,rate.getSelectedItemPosition())){
+            inline("所选英文声音不可用");
+            return;
+        }
+        previewing=true;
+        final int ticket=++previewTicket;
+        WordUi.setLoading(preview,true,"试听中…");
+        cancelPreviewTimeout();
+        // Safety bound so the button recovers even if a device TTS engine omits onDone().
+        previewTimeout=()->{if(!closed&&ticket==previewTicket)finishPreview();};
+        main.postDelayed(previewTimeout,8000L);
+        int res=engine.speak("remember",TextToSpeech.QUEUE_FLUSH,null,"preview-"+ticket);
+        if(res!=TextToSpeech.SUCCESS){
+            finishPreview();
+            inline("英文语音朗读失败，请检查系统语音引擎");
+        }
+    }
+
+    private void finishPreview(){
+        cancelPreviewTimeout();
+        previewing=false;
+        if(!closed)WordUi.setLoading(preview,false);
+    }
+
+    private void cancelPreviewTimeout(){
+        if(previewTimeout!=null){main.removeCallbacks(previewTimeout);previewTimeout=null;}
+    }
+
+    private static int parseTicket(String utteranceId){
+        if(utteranceId==null||!utteranceId.startsWith("preview-"))return -1;
+        try{return Integer.parseInt(utteranceId.substring("preview-".length()));}
+        catch(Exception e){return -1;}
     }
 
     private TextView label(String text){

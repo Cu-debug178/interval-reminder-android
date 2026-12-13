@@ -54,6 +54,11 @@ public final class RelationActivity extends ScreenActivity {
     private final WordUi.DelayedShow skeletonDelay=new WordUi.DelayedShow();
     private Button aiActionButton;
     private WordMapView activeMap;
+    /** Preserves node selection, map pan/zoom matrix, and list scroll offset across Map <-> List switches. */
+    private String selectedNodeId="";
+    private final java.util.HashMap<String,float[]> savedMapTransforms=new java.util.HashMap<>();
+    private final java.util.HashMap<String,Integer> savedListScrollY=new java.util.HashMap<>();
+    private boolean savedMapLandscape;
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
@@ -92,8 +97,38 @@ public final class RelationActivity extends ScreenActivity {
 
     @Override public void onConfigurationChanged(Configuration newConfig){
         super.onConfigurationChanged(newConfig);
-        landscape=newConfig.orientation==Configuration.ORIENTATION_LANDSCAPE;
+        saveViewState();
+        boolean nextWide=newConfig.orientation==Configuration.ORIENTATION_LANDSCAPE;
+        if(nextWide!=landscape)savedMapTransforms.clear();
+        landscape=nextWide;
         if(ui!=null&&!busy)show();
+    }
+
+    private String viewStateKey(){
+        if(draftPreview)return "draft:"+previewGroupIndex;
+        if(groupId!=null&&!groupId.isEmpty())return "group:"+groupId;
+        if(wordId!=null&&!wordId.isEmpty())return "word:"+wordId;
+        if(taskId>0)return "task:"+taskId+":"+taskCategory;
+        return "overview";
+    }
+
+    /** Captures active canvas selection/viewport or list scroll offset before toggling views or refreshing. */
+    private void saveViewState(){
+        String key=viewStateKey();
+        if(activeMap!=null){
+            String sel=activeMap.getSelectedId();
+            if(sel!=null&&!sel.isEmpty())selectedNodeId=sel;
+            float[] matrix=activeMap.getViewTransform();
+            if(matrix!=null){savedMapTransforms.put(key,matrix);savedMapLandscape=landscape;}
+        }else if(ui!=null&&ui.scroll!=null){
+            savedListScrollY.put(key,ui.scroll.getScrollY());
+        }
+    }
+
+    private void switchListMode(boolean toList){
+        saveViewState();
+        listMode=toList;
+        show();
     }
 
     @Override protected void onSaveInstanceState(Bundle out){
@@ -185,13 +220,13 @@ public final class RelationActivity extends ScreenActivity {
         // Top actions strip: create blank mind map or let AI organise a plan into a mind map.
         LinearLayout actions=ui.row();
         Button newMap=ui.tonalButton("新建主题图",R.drawable.ic_plus,v->createGroup(false));
-        LinearLayout.LayoutParams lp1=new LinearLayout.LayoutParams(0,ui.dp(46),1);
+        LinearLayout.LayoutParams lp1=new LinearLayout.LayoutParams(0,-2,1);
         lp1.rightMargin=ui.dp(Theme.SPACE_8);
         actions.addView(newMap,lp1);
         Button aiMap=ui.secondaryButton("AI 整理词组",R.drawable.ic_sparkles,v->pickTaskForAiOrganize());
         aiActionButton=aiMap;
         if(busy)WordUi.setLoading(aiMap,true,"整理中…");
-        actions.addView(aiMap,new LinearLayout.LayoutParams(0,ui.dp(46),1));
+        actions.addView(aiMap,new LinearLayout.LayoutParams(0,-2,1));
         ui.body.addView(actions,ui.lpMargin(Theme.SPACE_4,Theme.SPACE_8));
 
         if(groupCount==0&&linkCount==0){
@@ -219,11 +254,7 @@ public final class RelationActivity extends ScreenActivity {
             for(int i=0;i<labels.length;i++){
                 final int idx=i;
                 boolean on=overviewKindFilter==idx;
-                TextView chip=ui.chip(labels[i],on?Theme.PRIMARY:Theme.SUNK,on?Color.WHITE:Theme.INK_2);
-                chip.setPadding(ui.dp(12),ui.dp(6),ui.dp(12),ui.dp(6));
-                chip.setClickable(true);chip.setFocusable(true);
-                Theme.applyRipple(chip,chip.getBackground(),on?Theme.RIPPLE_DARK:Theme.RIPPLE_LIGHT);
-                Motion.press(chip,.95f);
+                TextView chip=ui.touchChip(labels[i],on,on?Theme.PRIMARY:Theme.SUNK,on?Color.WHITE:Theme.INK_2,0);
                 chip.setOnClickListener(v->{overviewKindFilter=idx;showOverview();});
                 LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-2,-2);
                 if(i>0)cp.leftMargin=ui.dp(Theme.SPACE_6);
@@ -273,7 +304,8 @@ public final class RelationActivity extends ScreenActivity {
         LinearLayout copy=ui.col();
         TextView name=ui.type(group.optString("name"),Theme.T_HEADLINE);
         copy.addView(name);
-        TextView sub=ui.type(members.length()+" 个词 · "+edgeCount+" 条连线",Theme.T_CAPTION);
+        TextView sub=Theme.tnum(ui.type(members.length()+" 个词 · "+edgeCount+" 条连线",Theme.T_CAPTION));
+        sub.setTextColor(Theme.INK_2);
         copy.addView(sub,ui.lpMargin(2,0));
         top.addView(copy,WordUi.weight());
         top.addView(ui.icon(R.drawable.ic_chevron_right,Theme.INK_3),new LinearLayout.LayoutParams(ui.dp(Theme.ICON_SMALL),ui.dp(Theme.ICON_SMALL)));
@@ -293,7 +325,8 @@ public final class RelationActivity extends ScreenActivity {
                 preview.addView(c,cp);
             }
             if(members.length()>cap){
-                TextView more=ui.type("+"+(members.length()-cap),Theme.T_CAPTION);
+                TextView more=Theme.tnum(ui.type("+"+(members.length()-cap),Theme.T_CAPTION));
+                more.setTextColor(Theme.INK_2);
                 LinearLayout.LayoutParams mp=new LinearLayout.LayoutParams(-2,-2);
                 mp.leftMargin=ui.dp(6);
                 preview.addView(more,mp);
@@ -348,9 +381,10 @@ public final class RelationActivity extends ScreenActivity {
         exitLandscapeIfNeeded();
         ui.start(current.optString("name")+" · 列表",R.drawable.ic_ellipsis,"更多",v->groupMenu(current));
         LinearLayout topBar=ui.row();
-        topBar.addView(ui.pill("切换关系图视图",R.drawable.ic_layers,v->{listMode=false;show();}));
-        ui.body.addView(topBar,ui.lpMargin(0,Theme.SPACE_12));
+        topBar.addView(ui.actionPill("切换关系图视图",R.drawable.ic_layers,v->switchListMode(false)));
+        ui.body.addView(topBar,ui.lpMargin(0,Theme.SPACE_8));
 
+        View selectedRow=null;
         JSONArray meta=WordGraph.memberMetaOf(graph,groupId);
         if(meta.length()==0){
             boolean hasWords=catalog.length()>0;
@@ -368,11 +402,41 @@ public final class RelationActivity extends ScreenActivity {
                 JSONObject card=findCard(catalog,id);
                 String title=card==null||card.optString("english").isEmpty()?nameOf(catalog,id):card.optString("english");
                 String subtitle=(isRoot?"[核心分支] ":"")+(card==null?"":card.optString("chinese"));
-                ui.item(list,0,title,subtitle,null,true,v->nodeActions(id,title,card==null?"":card.optString("chinese"),""));
+                LinearLayout row=ui.item(list,0,title,subtitle,id.equals(selectedNodeId)?"已选":null,true,v->{
+                    selectedNodeId=id;
+                    saveViewState();
+                    nodeActions(id,title,card==null?"":card.optString("chinese"),"");
+                });
+                if(id.equals(selectedNodeId)){
+                    row.setBackgroundColor(Theme.PRIMARY_SOFT);
+                    Theme.applyRipple(row,row.getBackground(),Theme.RIPPLE_ACCENT);
+                    selectedRow=row;
+                }
             }
             ui.body.addView(list,WordUi.lp());
         }
         ui.pin(ui.primaryButton("添加单词到此组",v->pickMember(true)));
+        restoreListScroll(selectedRow);
+    }
+
+    private void restoreListScroll(View focusRow){
+        if(ui.scroll==null)return;
+        final Integer savedY=savedListScrollY.get(viewStateKey());
+        ui.scroll.post(()->{
+            if(ui.scroll==null)return;
+            if(savedY!=null&&savedY>0){
+                ui.scroll.scrollTo(0,savedY);
+            }else if(focusRow!=null){
+                int top=0;
+                View cur=focusRow;
+                while(cur!=null&&cur!=ui.scroll){
+                    top+=cur.getTop();
+                    if(!(cur.getParent() instanceof View))break;
+                    cur=(View)cur.getParent();
+                }
+                ui.scroll.scrollTo(0,Math.max(0,top-ui.dp(Theme.SPACE_24)));
+            }
+        });
     }
 
     // ── Word Focus Mind-Map & List Mode ───────────────────────────────────────
@@ -405,10 +469,11 @@ public final class RelationActivity extends ScreenActivity {
         }
         if(related.length()>0||groups.length()>0){
             LinearLayout sw=ui.row();
-            sw.addView(ui.pill("切换关系图视图",R.drawable.ic_layers,v->{listMode=false;show();}));
-            ui.body.addView(sw,ui.lpMargin(Theme.SPACE_12,0));
+            sw.addView(ui.actionPill("切换关系图视图",R.drawable.ic_layers,v->switchListMode(false)));
+            ui.body.addView(sw,ui.lpMargin(Theme.SPACE_8,0));
         }
 
+        View[] selectedRef={null};
         if(related.length()==0&&groups.length()==0){
             ui.gap(ui.body,Theme.SPACE_20);
             boolean hasOthers=othersExcept(wordId).length()>0;
@@ -417,7 +482,8 @@ public final class RelationActivity extends ScreenActivity {
                 hasOthers?v->addLinkFrom(wordId,english):v->addToGroup()),WordUi.lp());
         }else{
             for(int k=0;k<WordGraph.KINDS.length;k++){
-                addKind(related,WordGraph.KINDS[k],WordGraph.KIND_LABELS[k]);
+                View hit=addKind(related,WordGraph.KINDS[k],WordGraph.KIND_LABELS[k]);
+                if(selectedRef[0]==null&&hit!=null)selectedRef[0]=hit;
             }
         }
         if(groups.length()>0){
@@ -434,6 +500,7 @@ public final class RelationActivity extends ScreenActivity {
         Button speak=ui.secondaryButton("朗读",v->speech.speak(english,"relation"));
         Button add=ui.primaryButton("添加相关词",v->addLinkFrom(wordId,english));
         ui.pinPair(speak,add);
+        restoreListScroll(selectedRef[0]);
     }
 
     // ── Task Mind-Map & Draft Preview ─────────────────────────────────────────
@@ -503,12 +570,7 @@ public final class RelationActivity extends ScreenActivity {
     }
 
     private void addCanvasSwitcherChip(LinearLayout row,String label,boolean active,Runnable action){
-        TextView chip=ui.chip(label,active?Theme.PRIMARY:Theme.SURFACE,active?Color.WHITE:Theme.INK_2);
-        chip.setPadding(ui.dp(10),ui.dp(5),ui.dp(10),ui.dp(5));
-        if(!active)chip.setBackground(Theme.shape(this,Theme.SURFACE,10,Theme.HAIRLINE,1));
-        chip.setClickable(true);chip.setFocusable(true);
-        Theme.applyRipple(chip,chip.getBackground(),active?Theme.RIPPLE_DARK:Theme.RIPPLE_LIGHT);
-        Motion.press(chip,.95f);
+        TextView chip=ui.touchChip(label,active,active?Theme.PRIMARY:Theme.SURFACE,active?Color.WHITE:Theme.INK_2,active?0:Theme.HAIRLINE);
         chip.setOnClickListener(v->{Feedback.tick(v);action.run();});
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);
         if(row.getChildCount()>0)lp.leftMargin=ui.dp(6);
@@ -548,10 +610,15 @@ public final class RelationActivity extends ScreenActivity {
         FrameLayout canvasWrap=new FrameLayout(this);
         WordMapView map=new WordMapView(this);
         map.setShowChinese(showChinese);
+        if(!selectedNodeId.isEmpty())map.setSelectedId(selectedNodeId);
+        float[] savedMatrix=savedMapTransforms.get(viewStateKey());
+        if(savedMatrix!=null&&savedMapLandscape==isWide)map.restoreViewTransform(savedMatrix);
         map.setTree(tree);
         map.setContentDescription("词汇关系思维导图，可双指缩放、拖动查看、横屏显示或点按单词操作");
         map.setListener(new WordMapView.Listener(){
             @Override public void onNodeTap(WordMapView.Node node){
+                selectedNodeId=node.id;
+                saveViewState();
                 if(readOnly){
                     if(!node.isCenter&&!node.id.startsWith("__")){
                         speech.speak(node.label,"relation");
@@ -579,26 +646,26 @@ public final class RelationActivity extends ScreenActivity {
         activeMap=map;
         canvasWrap.addView(map,new FrameLayout.LayoutParams(-1,-1));
 
-        // Floating top-right badges: Landscape/Portrait toggle, Chinese gloss toggle, optional List toggle.
+        // Floating top-right badges: 48dp touch height with sleek 36dp visual capsule.
         LinearLayout floating=ui.row();
-        Button orientBtn=ui.quietPill(isWide?"竖屏":"横屏",0,v->{
+        Button orientBtn=ui.quietActionPill(isWide?"竖屏":"横屏",0,v->{
             Feedback.tick(v);
             setCanvasLandscape(!isWide);
         });
-        floating.addView(orientBtn,new LinearLayout.LayoutParams(-2,ui.dp(32)));
+        floating.addView(orientBtn,new LinearLayout.LayoutParams(-2,-2));
 
-        Button zhBtn=ui.quietPill(showChinese?"隐藏释义":"显示释义",0,v->{
+        Button zhBtn=ui.quietActionPill(showChinese?"隐藏释义":"显示释义",0,v->{
             showChinese=!showChinese;
             map.setShowChinese(showChinese);
             ((Button)v).setText(showChinese?"隐藏释义":"显示释义");
         });
-        LinearLayout.LayoutParams zhLp=new LinearLayout.LayoutParams(-2,ui.dp(32));
+        LinearLayout.LayoutParams zhLp=new LinearLayout.LayoutParams(-2,-2);
         zhLp.leftMargin=ui.dp(6);
         floating.addView(zhBtn,zhLp);
 
         if(!readOnly&&(isGroupCanvas||!wordId.isEmpty())){
-            Button listBtn=ui.quietPill("列表",R.drawable.ic_list,v->{listMode=true;show();});
-            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,ui.dp(32));
+            Button listBtn=ui.quietActionPill("列表",R.drawable.ic_list,v->switchListMode(true));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);
             lp.leftMargin=ui.dp(6);
             floating.addView(listBtn,lp);
         }
@@ -608,14 +675,15 @@ public final class RelationActivity extends ScreenActivity {
             topBar.addView(floating,Math.max(0,topBar.getChildCount()-1),tlp);
         }else{
             FrameLayout.LayoutParams flp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.END);
-            flp.topMargin=ui.dp(10);flp.rightMargin=ui.dp(12);
+            flp.topMargin=ui.dp(6);flp.rightMargin=ui.dp(12);
             canvasWrap.addView(floating,flp);
         }
 
         // Legend hint only in portrait so landscape gives 100% canvas height to the flowchart.
         if(!isWide){
             TextView hint=ui.type(readOnly?"双指缩放 · 横屏可全览 · 轻点单词朗读":"双指缩放 · 右上可切横屏 · 轻点节点编辑/延伸",Theme.T_CAPTION);
-            hint.setBackground(Theme.shape(this,Theme.alpha(Theme.BG,.88f),10));
+            hint.setTextColor(Theme.INK_2);
+            hint.setBackground(Theme.shape(this,Theme.alpha(Theme.BG,.88f),Theme.RADIUS_CHIP));
             hint.setPadding(ui.dp(10),ui.dp(4),ui.dp(10),ui.dp(4));
             FrameLayout.LayoutParams hlp=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
             hlp.bottomMargin=ui.dp(10);
@@ -624,25 +692,27 @@ public final class RelationActivity extends ScreenActivity {
 
         screen.addView(canvasWrap,new LinearLayout.LayoutParams(-1,0,1));
 
-        // Bottom control dock (compact in landscape).
+        // Bottom control dock (all controls ≥48dp touch height in both orientations).
         View botHairline=new View(this);
         botHairline.setBackgroundColor(Theme.HAIRLINE);
         screen.addView(botHairline,new LinearLayout.LayoutParams(-1,Math.max(1,ui.dp(.75f))));
 
-        int btnH=ui.dp(isWide?36:44);
+        int btnH=ui.dp(Theme.TOUCH);
         LinearLayout dock=ui.row();
         dock.setBackgroundColor(Theme.SURFACE);
-        dock.setPadding(ui.dp(Theme.SPACE_12),ui.dp(isWide?4:Theme.SPACE_8),ui.dp(Theme.SPACE_12),ui.dp(isWide?6:Theme.SPACE_12));
+        dock.setPadding(ui.dp(Theme.SPACE_12),ui.dp(isWide?4:Theme.SPACE_8),ui.dp(Theme.SPACE_12),ui.dp(isWide?4:Theme.SPACE_12));
         Button zoomOut=ui.ghostButton("−",v->map.zoomBy(.78f));
+        zoomOut.setContentDescription("缩小导图");
         zoomOut.setPadding(0,0,0,0);zoomOut.setMinHeight(btnH);zoomOut.setMinimumHeight(btnH);
         dock.addView(zoomOut,new LinearLayout.LayoutParams(btnH,btnH));
         Button fit=ui.ghostButton("适应",v->map.fitToView(true));
-        fit.setTextSize(13);fit.setMinHeight(btnH);fit.setMinimumHeight(btnH);
+        fit.setTextSize(Theme.CALLOUT_SIZE);fit.setMinHeight(btnH);fit.setMinimumHeight(btnH);
         fit.setPadding(ui.dp(10),0,ui.dp(10),0);
         LinearLayout.LayoutParams fitLp=new LinearLayout.LayoutParams(-2,btnH);
         fitLp.leftMargin=ui.dp(6);
         dock.addView(fit,fitLp);
         Button zoomIn=ui.ghostButton("+",v->map.zoomBy(1.28f));
+        zoomIn.setContentDescription("放大导图");
         zoomIn.setPadding(0,0,0,0);zoomIn.setMinHeight(btnH);zoomIn.setMinimumHeight(btnH);
         LinearLayout.LayoutParams ziLp=new LinearLayout.LayoutParams(btnH,btnH);
         ziLp.leftMargin=ui.dp(6);
@@ -686,7 +756,7 @@ public final class RelationActivity extends ScreenActivity {
         new Sheet(this).title(group.optString("name")).message("中心主题节点")
             .item(R.drawable.ic_plus,"添加核心分支词","直接连在中心主题上的词",()->pickMember(true))
             .item(R.drawable.ic_pen_line,"重命名主题",()->renameGroup(group))
-            .item(R.drawable.ic_list,"切换为列表管理",()->{listMode=true;show();})
+            .item(R.drawable.ic_list,"切换为列表管理",()->switchListMode(true))
             .secondary("关闭",null).show();
     }
 
@@ -728,18 +798,30 @@ public final class RelationActivity extends ScreenActivity {
         return false;
     }
 
-    private void addKind(JSONArray related,String kind,String title){
+    private View addKind(JSONArray related,String kind,String title){
         LinearLayout list=null;
+        View selectedRow=null;
         for(int i=0;i<related.length();i++){
             JSONObject row=related.optJSONObject(i);
             if(row==null||!"link".equals(row.optString("via"))||!kind.equals(row.optString("kind")))continue;
             if(list==null){ui.section(ui.body,title,null);list=ui.group();}
             final JSONObject item=row;
+            final String wid=item.optString("wordId");
             String subtitle=row.optString("chinese");
             if(!row.optString("note").isEmpty())subtitle=(subtitle.isEmpty()?"":subtitle+" · ")+row.optString("note");
-            ui.item(list,0,display(row),subtitle,null,true,v->nodeActions(item.optString("wordId"),display(item),item.optString("chinese"),item.optString("linkId")));
+            LinearLayout r=ui.item(list,0,display(row),subtitle,wid.equals(selectedNodeId)?"已选":null,true,v->{
+                selectedNodeId=wid;
+                saveViewState();
+                nodeActions(wid,display(item),item.optString("chinese"),item.optString("linkId"));
+            });
+            if(wid.equals(selectedNodeId)){
+                r.setBackgroundColor(Theme.PRIMARY_SOFT);
+                Theme.applyRipple(r,r.getBackground(),Theme.RIPPLE_ACCENT);
+                selectedRow=r;
+            }
         }
         if(list!=null)ui.body.addView(list,WordUi.lp());
+        return selectedRow;
     }
 
     private void wordMenu(){
@@ -747,7 +829,7 @@ public final class RelationActivity extends ScreenActivity {
             .item(R.drawable.ic_layers,"归入主题归纳","放进已有归纳，或新建一组",this::addToGroup)
             .item(R.drawable.ic_spell_check,"本机形近/派生建议","离线按词形与拼写查找",this::suggestLocal)
             .item(R.drawable.ic_sparkles,"AI 建议关联","从已有词库挑选近义/扩/同根/反义词",this::suggestAi)
-            .item(R.drawable.ic_list,listMode?"切换关系图视图":"切换列表视图",()->{listMode=!listMode;show();})
+            .item(R.drawable.ic_list,listMode?"切换关系图视图":"切换列表视图",()->switchListMode(!listMode))
             .item(R.drawable.ic_book_open,"全部词汇关系",()->{groupId="";wordId="";taskId=0;listMode=false;show();})
             .secondary("关闭",null).show();
     }
@@ -755,7 +837,7 @@ public final class RelationActivity extends ScreenActivity {
     private void groupMenu(JSONObject group){
         new Sheet(this).title(group.optString("name"))
             .item(R.drawable.ic_plus,"添加分支词",()->pickMember(true))
-            .item(R.drawable.ic_list,listMode?"切换关系图视图":"切换列表视图",()->{listMode=!listMode;show();})
+            .item(R.drawable.ic_list,listMode?"切换关系图视图":"切换列表视图",()->switchListMode(!listMode))
             .item(R.drawable.ic_pen_line,"重命名主题",()->renameGroup(group))
             .dangerItem(R.drawable.ic_trash_2,"删除这组归纳",()->Sheet.confirm(this,"删除这组归纳？","只解散主题分组，单词卡和单独的词间连线都保留。","取消","删除",true,()->{
                 try{WordRelations.removeGroup(this,groupId);groupId="";ui.toast("已删除归纳");show();}catch(Exception e){ui.error(message(e));}
@@ -778,22 +860,19 @@ public final class RelationActivity extends ScreenActivity {
         final int[] kindIndex={1}; // Default to 扩 or 近义; let user pick with one tap!
         LinearLayout form=ui.col();
 
-        // Kind selector chips: 近义 / 扩 / 同根 / 反义 / 词形
+        // Kind selector chips: 近义 / 扩 / 同根 / 反义 / 词形 (48dp touch height).
         LinearLayout kindRow=ui.row();
         final TextView[] chips=new TextView[WordGraph.KINDS.length];
         Runnable paintKinds=()->{
             for(int i=0;i<chips.length;i++){
                 boolean on=kindIndex[0]==i;
-                chips[i].setBackground(Theme.shape(this,on?Theme.PRIMARY:Theme.SUNK,10));
+                Theme.applyInsetRipple(chips[i],Theme.shape(this,on?Theme.PRIMARY:Theme.SUNK,Theme.RADIUS_CHIP),on?Theme.RIPPLE_DARK:Theme.RIPPLE_LIGHT,0,ui.dp(7));
                 chips[i].setTextColor(on?Color.WHITE:Theme.INK_2);
             }
         };
         for(int i=0;i<WordGraph.KINDS.length;i++){
             final int idx=i;
-            TextView c=ui.chip(WordGraph.KIND_LABELS[i],Theme.SUNK,Theme.INK_2);
-            c.setPadding(ui.dp(12),ui.dp(7),ui.dp(12),ui.dp(7));
-            c.setClickable(true);c.setFocusable(true);
-            Motion.press(c,.95f);
+            TextView c=ui.touchChip(WordGraph.KIND_LABELS[i],false,Theme.SUNK,Theme.INK_2,0);
             c.setOnClickListener(v->{kindIndex[0]=idx;paintKinds.run();Feedback.tick(v);});
             LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-2,-2);
             if(i>0)cp.leftMargin=ui.dp(6);
@@ -868,12 +947,19 @@ public final class RelationActivity extends ScreenActivity {
         EditText name=WordUi.input(this,"例如：“优秀的”相关","");
         name.setSingleLine(true);
         form.addView(name,WordUi.lp());
+        TextView nameErr=WordUi.fieldErrorView(this);
+        form.addView(nameErr,WordUi.lp());
+        name.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int st,int c,int a){}
+            public void onTextChanged(CharSequence s,int st,int b,int c){if(nameErr.getVisibility()==View.VISIBLE&&s.toString().trim().length()>0)WordUi.setFieldError(name,nameErr,null,false);}
+            public void afterTextChanged(Editable e){}
+        });
         ui.gap(form,Theme.SPACE_12);
         final int[] kindIndex={0};
         form.addView(ui.segmented(new String[]{"主题/近义","派生/词根","词形"},0,index->kindIndex[0]=index),WordUi.lp());
         new Sheet(this).title("新建关联图").message("给中心主题起个名字，建好后可在画布上添加分支词与连线。").content(form).secondary("取消",null).primaryIf("创建",()->{
             String title=name.getText().toString().trim();
-            if(title.isEmpty()){name.setError("请填写主题名称");name.requestFocus();return false;}
+            if(title.isEmpty()){WordUi.setFieldError(name,nameErr,"请填写主题名称",true);name.requestFocus();return false;}
             try{
                 String kind=kindIndex[0]==2?WordGraph.FORM:(kindIndex[0]==1?WordGraph.DERIVE:WordGraph.MEANING);
                 String id=WordRelations.addGroup(this,title,kind,includeCurrentWord?wordId:"",true);
@@ -886,11 +972,20 @@ public final class RelationActivity extends ScreenActivity {
     }
 
     private void renameGroup(JSONObject group){
+        LinearLayout form=ui.col();
         EditText name=WordUi.input(this,"主题名称",group.optString("name"));
         name.setSingleLine(true);
-        new Sheet(this).title("重命名主题").content(name).secondary("取消",null).primaryIf("保存",()->{
+        form.addView(name,WordUi.lp());
+        TextView nameErr=WordUi.fieldErrorView(this);
+        form.addView(nameErr,WordUi.lp());
+        name.addTextChangedListener(new TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int st,int c,int a){}
+            public void onTextChanged(CharSequence s,int st,int b,int c){if(nameErr.getVisibility()==View.VISIBLE&&s.toString().trim().length()>0)WordUi.setFieldError(name,nameErr,null,false);}
+            public void afterTextChanged(Editable e){}
+        });
+        new Sheet(this).title("重命名主题").content(form).secondary("取消",null).primaryIf("保存",()->{
             try{WordRelations.renameGroup(this,groupId,name.getText().toString());ui.toast("名称已更新");show();return true;}
-            catch(IllegalArgumentException e){name.setError(e.getMessage());name.requestFocus();return false;}
+            catch(IllegalArgumentException e){WordUi.setFieldError(name,nameErr,e.getMessage(),true);name.requestFocus();return false;}
             catch(Exception e){ui.error(message(e));return false;}
         }).show();
     }

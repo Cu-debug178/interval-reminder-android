@@ -80,6 +80,17 @@ final class Feedback {
     static void tick(View view){
         if(view!=null&&pressHold==0&&Store.prefs(view.getContext()).getBoolean("haptic",true))view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
     }
+    /**
+     * Checked-change tick for the haptic preference switch itself (e.g. keyboard/TalkBack toggle
+     * where no finger-down {@link #pressToggle} ran). Fires only when turning on.
+     */
+    static void tickToggle(View view,boolean nowOn){
+        if(view!=null&&nowOn&&pressHold==0)view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+    }
+    /** Distinct long-press haptic (card edit menu, mind-map node hold); honours the haptic preference. */
+    static void longPress(View view){
+        if(view!=null&&Store.prefs(view.getContext()).getBoolean("haptic",true))view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+    }
     void reveal(View view){
         if(pressHold==0&&Store.prefs(view.getContext()).getBoolean("haptic",true))view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
     }

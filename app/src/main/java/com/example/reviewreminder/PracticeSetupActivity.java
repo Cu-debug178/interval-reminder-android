@@ -31,7 +31,13 @@ public final class PracticeSetupActivity extends ScreenActivity {
         super.onCreate(state);
         ui=new WordUi(this);
         translationOnly=getIntent().getBooleanExtra("translationOnly",false);
+        if(state!=null)scopeIndex=state.getInt("scopeIndex",0);
         show();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out){
+        super.onSaveInstanceState(out);
+        out.putInt("scopeIndex",scopeIndex);
     }
 
     private void show(){
@@ -66,6 +72,7 @@ public final class PracticeSetupActivity extends ScreenActivity {
             ui.divide(group,Theme.ROW_PAD);
             String label=String.format(Locale.CHINA,"%s · %d 词",task.optString("title"),task.optJSONArray("words").length());
             CheckBox check=ui.check(label,false);
+            Theme.tnum(check);
             check.setPadding(ui.dp(Theme.ROW_PAD),ui.dp(Theme.SPACE_8),ui.dp(Theme.ROW_PAD),ui.dp(Theme.SPACE_8));
             check.setOnCheckedChangeListener((b,checked)->{Feedback.tick(b);updateCount();});
             checks.put(task.optLong("id"),check);
@@ -85,12 +92,13 @@ public final class PracticeSetupActivity extends ScreenActivity {
         random=ui.switchRow(opts,"随机打乱顺序","只改变出题顺序，不影响必练范围与完成条件",false);
         ui.body.addView(opts,WordUi.lp());
 
-        count=ui.type("已合并 0 个单词",Theme.T_LABEL);
+        count=Theme.tnum(ui.type("已合并 0 个单词",Theme.T_LABEL));
         count.setTextColor(Theme.PRIMARY);
         count.setPadding(ui.dp(Theme.SPACE_4),ui.dp(Theme.SPACE_16),0,ui.dp(Theme.SPACE_8));
         ui.body.addView(count,WordUi.lp());
 
         if(translationOnly){
+            Notice.setBottomOffset(this,84);
             ui.pin(ui.primaryButton("开始 AI 翻译训练",v->launch("translation")));
         }else{
             ui.body.addView(ui.primaryButton("卡片复习",v->launch("review")),ui.lpMargin(Theme.SPACE_8,0));

@@ -57,7 +57,7 @@ final class TimeWindowPicker {
 
         rows=ui.group();
         emptyHint=ui.type("尚未添加时间段，全天都可以提醒。\n例如：早上 07:30 – 08:30",Theme.T_CALLOUT);
-        emptyHint.setTextColor(Theme.INK_3);
+        emptyHint.setTextColor(Theme.INK_2);
         emptyHint.setPadding(dp(Theme.ROW_PAD),dp(Theme.SPACE_16),dp(Theme.ROW_PAD),dp(Theme.SPACE_16));
         rows.addView(emptyHint,WordUi.lp());
         root.addView(rows,WordUi.lp());
@@ -137,18 +137,18 @@ final class TimeWindowPicker {
         line.setPadding(dp(Theme.SPACE_12),dp(Theme.SPACE_8),dp(Theme.SPACE_4),dp(Theme.SPACE_8));
 
         holder.start=timePill(holder,true);
-        line.addView(holder.start,new LinearLayout.LayoutParams(-2,dp(40)));
+        line.addView(holder.start,new LinearLayout.LayoutParams(-2,-2));
 
         TextView dash=ui.type("–",Theme.T_BODY);
         dash.setTextColor(Theme.INK_3);
         dash.setGravity(Gravity.CENTER);
         dash.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        line.addView(dash,new LinearLayout.LayoutParams(dp(28),-2));
+        line.addView(dash,new LinearLayout.LayoutParams(dp(24),-2));
 
         holder.end=timePill(holder,false);
-        line.addView(holder.end,new LinearLayout.LayoutParams(-2,dp(40)));
+        line.addView(holder.end,new LinearLayout.LayoutParams(-2,-2));
 
-        holder.note=ui.type("",Theme.T_CAPTION);
+        holder.note=Theme.tnum(ui.type("",Theme.T_CAPTION));
         LinearLayout.LayoutParams noteLp=new LinearLayout.LayoutParams(0,-2,1);
         noteLp.leftMargin=dp(Theme.SPACE_12);
         line.addView(holder.note,noteLp);
@@ -185,8 +185,8 @@ final class TimeWindowPicker {
         b.setIncludeFontPadding(false);
         b.setMinWidth(0);
         b.setMinimumWidth(0);
-        b.setMinHeight(dp(40));
-        b.setMinimumHeight(dp(40));
+        b.setMinHeight(dp(Theme.TOUCH));
+        b.setMinimumHeight(dp(Theme.TOUCH));
         b.setPadding(dp(14),0,dp(14),0);
         b.setStateListAnimator(null);
         b.setElevation(0);
@@ -207,9 +207,9 @@ final class TimeWindowPicker {
         return b;
     }
 
-    /** Sunk pill on the white group; white pill on the paper group used inside sheets. */
+    /** Sunk pill on the white group; white pill on the paper group used inside sheets (40dp visual inside 48dp touch). */
     private void paintPill(Button b){
-        Theme.applyRipple(b,Theme.shape(activity,onSurface?Theme.SURFACE:Theme.SUNK,Theme.RADIUS_FIELD),Theme.RIPPLE_LIGHT);
+        Theme.applyInsetRipple(b,Theme.shape(activity,onSurface?Theme.SURFACE:Theme.SUNK,Theme.RADIUS_FIELD),Theme.RIPPLE_LIGHT,0,dp(4));
     }
 
     /** Writes the range into its row: both times, accessible labels and the quiet status note. */
@@ -224,10 +224,10 @@ final class TimeWindowPicker {
             holder.note.setTextColor(Theme.DANGER);
         }else if(range.end<range.start){
             holder.note.setText("至次日");
-            holder.note.setTextColor(Theme.INK_3);
+            holder.note.setTextColor(Theme.INK_2);
         }else{
             holder.note.setText(duration(range.end-range.start));
-            holder.note.setTextColor(Theme.INK_3);
+            holder.note.setTextColor(Theme.INK_2);
         }
     }
 

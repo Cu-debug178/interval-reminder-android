@@ -152,25 +152,32 @@ public final class ImportActivity extends ScreenActivity {
         // Selected photos waiting for recognition.
         if(hasPhotos)photoSection(body);
 
-        // Photo entry tiles.
-        ui.section(body,hasPhotos?"继续添加":"拍照识词 · 自动识别词汇关系",null);
-        body.addView(tile(R.drawable.ic_camera,"拍摄单词或关系图照片","支持词表页与教材思维导图，可连拍多张",v->camera()),ui.lp());
+        // Photo entry tiles (recommended path, without introducing a second filled primary button).
+        ui.section(body,hasPhotos?"继续添加":"拍照识词 · 自动识别词汇关系",hasPhotos?null:"推荐");
+        body.addView(tile(R.drawable.ic_camera,"拍摄单词或关系图照片","支持词表页与教材思维导图，可连拍多张",!hasPhotos,v->camera()),ui.lp());
         ui.gap(body,Theme.SPACE_12);
-        body.addView(tile(R.drawable.ic_images,"从相册选择（可多选）","一次最多 12 张",v->gallery()),ui.lp());
+        body.addView(tile(R.drawable.ic_images,"从相册选择（可多选）","一次最多 12 张",false,v->gallery()),ui.lp());
         if(aiReady){
             ui.note(body,"多图识词建议使用小米 MiMo 模型。");
         }else{
             ui.gap(body,Theme.SPACE_12);
-            body.addView(ui.banner(R.drawable.ic_sparkles,"照片识词与 AI 整理需先在「我的 › AI」中开启。也可以用本地解析或手动添加。",true,null),ui.lp());
+            body.addView(ui.banner(R.drawable.ic_sparkles,"照片识词与 AI 整理需先在「我的 › AI」中开启 · 去设置",true,v->
+                Motion.open(this,new Intent(this,MainActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra("openSettingsCategory",4))),ui.lp());
         }
 
         // Paste a word list.
         pasteSection(body,hasPhotos);
 
+        // Path 3: Direct manual entry (equal first-class visibility alongside photo & paste, offline-ready).
+        ui.section(body,"手动录入","无需联网");
+        body.addView(tile(R.drawable.ic_pen_line,"手动添加单词卡","逐张填写英文、释义、例句与相关词",false,v->openManualEditor()),ui.lp());
+
         if(hasPhotos){
             recognizeButton=ui.primaryButton(recognizeLabel(),v->cloudRecognizeAll());
             ui.pin(recognizeButton);
-            Notice.setBottomOffset(this,64);
+            Notice.setBottomOffset(this,84);
         }else{
             Notice.setBottomOffset(this,0);
         }
@@ -181,8 +188,9 @@ public final class ImportActivity extends ScreenActivity {
     private void renderDraft(boolean animate){
         if(draftSlot==null||!alive())return;
         boolean has=Words.hasDraft(this);
-        if(animate&&ui.body!=null)Motion.layout(ui.body);
+        if(animate)Motion.layout(draftSlot);
         draftSlot.removeAllViews();
+        draftSlot.setVisibility(has?View.VISIBLE:View.GONE);
         LinearLayout.LayoutParams p=(LinearLayout.LayoutParams)draftSlot.getLayoutParams();
         p.topMargin=has?ui.dp(Theme.SPACE_20):0;
         draftSlot.setLayoutParams(p);
@@ -214,12 +222,11 @@ public final class ImportActivity extends ScreenActivity {
         row.addView(halo(R.drawable.ic_list_checks,Color.WHITE,Theme.PRIMARY),iconParams());
 
         LinearLayout copy=ui.col();
-        TextView label=ui.type("继续校对草稿",Theme.T_LABEL);
-        label.setTextSize(16);
+        TextView label=ui.type("继续校对草稿",Theme.T_HEADLINE);
         label.setTextColor(Theme.PRIMARY);
         copy.addView(label);
-        TextView sub=ui.type(detail,Theme.T_CALLOUT);
-        sub.setSingleLine(true);
+        TextView sub=Theme.tnum(ui.type(detail,Theme.T_CALLOUT));
+        sub.setMaxLines(2);
         sub.setEllipsize(android.text.TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams sp=ui.lp();
         sp.topMargin=ui.dp(2);
@@ -228,12 +235,12 @@ public final class ImportActivity extends ScreenActivity {
 
         ImageView chevron=ui.icon(R.drawable.ic_chevron_right,Theme.PRIMARY);
         row.addView(chevron,new LinearLayout.LayoutParams(ui.dp(Theme.ICON_SMALL),ui.dp(Theme.ICON_SMALL)));
-        clickable(row,Theme.RIPPLE_ACCENT,v->edit());
+        clickable(row,Theme.RIPPLE_ACCENT,v->edit(true));
         return row;
     }
 
-    /** Large entry tile: icon in a soft pine circle, headline label, one caption line. */
-    private View tile(int icon,String label,String caption,View.OnClickListener click){
+    /** Large entry tile: icon in a soft pine circle, headline label, one caption line, optional "推荐" chip. */
+    private View tile(int icon,String label,String caption,boolean recommended,View.OnClickListener click){
         LinearLayout row=ui.row();
         row.setMinimumHeight(ui.dp(80));
         row.setPadding(ui.dp(Theme.SPACE_16),ui.dp(Theme.SPACE_16),ui.dp(Theme.SPACE_16),ui.dp(Theme.SPACE_16));
@@ -241,9 +248,20 @@ public final class ImportActivity extends ScreenActivity {
         row.addView(halo(icon,Theme.PRIMARY_SOFT,Theme.PRIMARY),iconParams());
 
         LinearLayout copy=ui.col();
+        LinearLayout head=ui.row();
         TextView t=ui.type(label,Theme.T_HEADLINE);
-        copy.addView(t);
+        t.setMaxLines(2);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        head.addView(t,WordUi.weight());
+        if(recommended){
+            TextView badge=ui.chip("推荐",Theme.PRIMARY_SOFT,Theme.PRIMARY);
+            LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-2,-2);
+            bp.leftMargin=ui.dp(Theme.SPACE_8);
+            head.addView(badge,bp);
+        }
+        copy.addView(head,WordUi.lp());
         TextView c=ui.type(caption,Theme.T_CAPTION);
+        c.setTextColor(Theme.INK_2);
         LinearLayout.LayoutParams cp=ui.lp();
         cp.topMargin=ui.dp(3);
         copy.addView(c,cp);
@@ -283,7 +301,8 @@ public final class ImportActivity extends ScreenActivity {
         head.setPadding(ui.dp(Theme.SPACE_4),ui.dp(Theme.SPACE_16),0,ui.dp(Theme.SPACE_4));
         TextView label=ui.sectionLabel("已选照片");
         head.addView(label);
-        photoCount=ui.type("",Theme.T_CAPTION);
+        photoCount=Theme.tnum(ui.type("",Theme.T_CAPTION));
+        photoCount.setTextColor(Theme.INK_2);
         LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,-2,1);
         cp.leftMargin=ui.dp(Theme.SPACE_8);
         head.addView(photoCount,cp);
@@ -390,10 +409,7 @@ public final class ImportActivity extends ScreenActivity {
                     thumbs.put(key,bitmap);
                     if(target.getParent()==null)return;
                     target.setImageBitmap(bitmap);
-                    if(Motion.enabled(this)){
-                        target.setAlpha(0f);
-                        target.animate().alpha(1f).setDuration(Theme.ENTER_MS-60).setInterpolator(Motion.EASE_OUT).start();
-                    }
+                    Motion.fadeIn(target);
                 });
             });
         }catch(Exception ignored){}
@@ -418,7 +434,8 @@ public final class ImportActivity extends ScreenActivity {
 
     private void pasteSection(LinearLayout body,boolean hasPhotos){
         LinearLayout head=ui.section(body,"粘贴词表",null);
-        lineCount=ui.type("",Theme.T_CAPTION);
+        lineCount=Theme.tnum(ui.type("",Theme.T_CAPTION));
+        lineCount.setTextColor(Theme.INK_2);
         head.addView(lineCount);
 
         source=ui.input("例如普通词表：\nambition n. 野心\n\n或关联图格式：\n# “优秀的”相关\neminent adj. 杰出的\n  -扩> eminence n. 卓越\n  -近义> prominent adj. 显著的",sourceText);
@@ -466,14 +483,27 @@ public final class ImportActivity extends ScreenActivity {
             .show();
     }
 
-    private void edit(){
-        new Sheet(this)
+    private void openManualEditor(){
+        if(Words.hasDraft(this)){edit(true);return;}
+        Motion.open(this,new Intent(this,WordEditorActivity.class).putExtra("quickReview",false));
+    }
+
+    private void edit(){edit(false);}
+    private void edit(boolean allowDiscard){
+        Sheet sheet=new Sheet(this)
             .title("选择校对方式")
             .item(R.drawable.ic_list_checks,"快速确认（推荐）","逐张翻看，有问题再修改",
                 ()->Motion.open(this,new Intent(this,WordEditorActivity.class).putExtra("quickReview",true)))
             .item(R.drawable.ic_pen_line,"逐项编辑","逐张修改英文、释义和例句",
-                ()->Motion.open(this,new Intent(this,WordEditorActivity.class).putExtra("quickReview",false)))
-            .show();
+                ()->Motion.open(this,new Intent(this,WordEditorActivity.class).putExtra("quickReview",false)));
+        if(allowDiscard&&Words.hasDraft(this)){
+            sheet.dangerItem(R.drawable.ic_trash_2,"清空当前草稿",()->Sheet.confirm(this,"清空当前草稿？","未提交的草稿词卡将被清除，不影响已创建的计划。","保留","清空",true,()->{
+                Words.clearDraft(this);
+                renderDraft(true);
+                ui.toast("已清空草稿");
+            }));
+        }
+        sheet.secondary("取消",null).show();
     }
 
     // ── Capture ──────────────────────────────────────────────────────────────

@@ -33,6 +33,7 @@ public final class WordEditorActivity extends ScreenActivity {
     private int index;
     private long taskId;
     private EditText english,chinese,category,example,title;
+    private TextView englishErr;
     private boolean committed,changing,quickReview,editingIssue;
     private int direction;
     private Future<?> pending;
@@ -58,6 +59,8 @@ public final class WordEditorActivity extends ScreenActivity {
             if(words==null)words=new JSONArray();
             if(words.length()==0)words.put(new JSONObject().put("english","").put("chinese","").put("example",""));
             document.put("words",words);
+            // Resume draft proofreading from the last visited card when reopening from ImportActivity.
+            if(state==null&&taskId==0)index=Math.max(0,Math.min(document.optInt("cursor",0),words.length()-1));
             // The completion chime is only ever played when a new plan is created from a draft.
             if(taskId==0&&Store.prefs(this).getBoolean("feedbackSound",true))interaction.prepare(this);
             // Keep result notices clear of the pinned action bar.
@@ -125,6 +128,13 @@ public final class WordEditorActivity extends ScreenActivity {
         english.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         english.setTypeface(Theme.SERIF);
         english.setTextSize(22);
+        englishErr=WordUi.fieldErrorView(this);
+        card.addView(englishErr,WordUi.lp());
+        english.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int st,int c,int a){}
+            public void onTextChanged(CharSequence s,int st,int b,int c){if(englishErr!=null&&englishErr.getVisibility()==View.VISIBLE&&s.toString().trim().length()>0)WordUi.setFieldError(english,englishErr,null,false);}
+            public void afterTextChanged(android.text.Editable e){}
+        });
         ui.gap(card,Theme.SPACE_20);
 
         labelRow(card,"中文释义",null,ui.textButton("编辑词性义项",v->editSenses()));
@@ -160,10 +170,10 @@ public final class WordEditorActivity extends ScreenActivity {
         }
         ui.gap(card,Theme.SPACE_20);
 
-        aiButton=ui.textButton(aiBusy?"正在生成…":"AI 生成例句",v->aiExample());
+        aiButton=ui.textButton("AI 生成例句",v->aiExample());
         ui.setIcon(aiButton,R.drawable.ic_sparkles,Theme.PRIMARY,16);
         aiButton.setCompoundDrawablePadding(ui.dp(6));
-        WordUi.enable(aiButton,!aiBusy);
+        if(aiBusy)WordUi.setLoading(aiButton,true,"生成中…");
         labelRow(card,"例句","可留空",aiButton);
         example=cardInput(card,word.optString("example"),2,"英文例句");
         relationBlock(card,word);
@@ -240,12 +250,31 @@ public final class WordEditorActivity extends ScreenActivity {
             body.addView(name,WordUi.lp());
         }
         LinearLayout counterRow=ui.row();
-        TextView counter=ui.type("第 "+(index+1)+" 张，共 "+words.length()+" 张",Theme.T_CALLOUT);
-        counterRow.addView(counter,WordUi.weight());
+        TextView counter=Theme.tnum(ui.type("第 "+(index+1)+" 张，共 "+words.length()+" 张",Theme.T_CALLOUT));
+        counter.setTypeface(Theme.MEDIUM);
+        counter.setTextColor(Theme.INK);
+        android.graphics.drawable.Drawable down=getDrawable(R.drawable.ic_chevron_down).mutate();
+        down.setTint(Theme.INK_3);
+        int iconSz=ui.dp(16);
+        down.setBounds(0,0,iconSz,iconSz);
+        counter.setCompoundDrawables(null,null,down,null);
+        counter.setCompoundDrawablePadding(ui.dp(4));
+        counter.setGravity(Gravity.CENTER_VERTICAL);
+        counter.setMinHeight(ui.dp(Theme.TOUCH));
+        counter.setPadding(ui.dp(4),0,ui.dp(8),0);
+        counter.setClickable(true);
+        counter.setFocusable(true);
+        counter.setBackground(Theme.shape(this,android.graphics.Color.TRANSPARENT,Theme.RADIUS_CHIP));
+        Theme.applyRipple(counter,counter.getBackground(),Theme.RIPPLE_LIGHT);
+        Motion.press(counter,.97f);
+        counter.setOnClickListener(v->showCardList());
+        counterRow.addView(counter,new LinearLayout.LayoutParams(-2,-2));
+        counterRow.addView(new View(this),WordUi.weight());
         TextView hint=ui.type("看一眼，没问题就继续",Theme.T_CAPTION);
+        hint.setTextColor(Theme.INK_2);
         counterRow.addView(hint);
         body.addView(counterRow,WordUi.lp());
-        ui.gap(body,Theme.SPACE_8);
+        ui.gap(body,Theme.SPACE_4);
         body.addView(progress(),WordUi.lp());
         addDraftMindMapBanner(body);
         ui.gap(body,Theme.SPACE_20);
@@ -268,7 +297,7 @@ public final class WordEditorActivity extends ScreenActivity {
         String en=word.optString("english","");
         TextView englishCard=ui.type(en.trim().isEmpty()?"（未填写英文）":en,Theme.T_DISPLAY);
         englishCard.setTypeface(Theme.SERIF);
-        englishCard.setTextSize(34);
+        englishCard.setTextSize(Theme.headwordSize(en,34));
         englishCard.setLetterSpacing(0);
         if(en.trim().isEmpty()){englishCard.setTextSize(Theme.HEADLINE_SIZE);englishCard.setTextColor(Theme.INK_3);}
         englishCard.setGravity(Gravity.CENTER);
@@ -591,22 +620,31 @@ public final class WordEditorActivity extends ScreenActivity {
                 index=i;
                 if(quickReview)editingIssue=true;
                 show();
-                if(english!=null)english.setError("请填写英文单词或删除此卡");
+                if(english!=null){WordUi.setFieldError(english,englishErr,"请填写英文单词或删除此卡",true);english.requestFocus();}
                 return;
             }
         }
         if(!document.optString("title","").trim().isEmpty()){commit();return;}
 
+        LinearLayout nameForm=ui.col();
         EditText name=WordUi.input(this,"例如：Lesson 1","");
         name.setSingleLine(true);
+        nameForm.addView(name,WordUi.lp());
+        TextView nameErr=WordUi.fieldErrorView(this);
+        nameForm.addView(nameErr,WordUi.lp());
+        name.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int st,int c,int a){}
+            public void onTextChanged(CharSequence s,int st,int b,int c){if(nameErr.getVisibility()==View.VISIBLE&&s.toString().trim().length()>0)WordUi.setFieldError(name,nameErr,null,false);}
+            public void afterTextChanged(android.text.Editable e){}
+        });
         Sheet sheet=new Sheet(this)
                 .title("给这组单词命名")
                 .message("名称会显示在主页和复习提醒里。")
-                .content(name)
+                .content(nameForm)
                 .secondary("取消",null)
                 .primaryIf("创建复习计划",()->{
                     String value=name.getText().toString().trim();
-                    if(value.isEmpty()){name.setError("请填写词组名称");name.requestFocus();return false;}
+                    if(value.isEmpty()){WordUi.setFieldError(name,nameErr,"请填写词组名称",true);name.requestFocus();return false;}
                     try{
                         document.put("title",value);
                         Words.writeDraft(this,document);
@@ -651,12 +689,12 @@ public final class WordEditorActivity extends ScreenActivity {
         labelRow(card,"词汇关系","近义、扩、同根、反义与归纳",null);
         String id=Words.stableId(word);
         int count=id.isEmpty()?0:WordRelations.countFor(this,id);
-        TextView summary=ui.type(count==0?"还没有关联。可连上近义、派生(扩)或同根词，复习揭晓时会显示。":"已有 "+count+" 个相关词，复习揭晓后会出现。",Theme.T_CAPTION);
-        summary.setTextColor(Theme.INK_3);
+        TextView summary=Theme.tnum(ui.type(count==0?"还没有关联。可连上近义、派生(扩)或同根词，复习揭晓时会显示。":"已有 "+count+" 个相关词，复习揭晓后会出现。",Theme.T_CAPTION));
+        summary.setTextColor(Theme.INK_2);
         card.addView(summary,WordUi.lp());
         LinearLayout actions=ui.row();
-        actions.addView(ui.quietPill(count==0?"添加相关词":"查看词汇关系",R.drawable.ic_layers,v->openRelations(word)),new LinearLayout.LayoutParams(-2,ui.dp(Theme.BUTTON_SMALL)));
-        card.addView(actions,ui.lpMargin(Theme.SPACE_12,0));
+        actions.addView(ui.quietActionPill(count==0?"添加相关词":"查看词汇关系",R.drawable.ic_layers,v->openRelations(word)),new LinearLayout.LayoutParams(-2,-2));
+        card.addView(actions,ui.lpMargin(Theme.SPACE_8,0));
         connectionImageBlock(card,word);
     }
 
@@ -673,17 +711,17 @@ public final class WordEditorActivity extends ScreenActivity {
         }
         LinearLayout actions=ui.row();
         if(present){
-            actions.addView(ui.quietPill("查看图片",R.drawable.ic_images,v->openConnection(word)),new LinearLayout.LayoutParams(-2,ui.dp(Theme.BUTTON_SMALL)));
-            LinearLayout.LayoutParams delLp=new LinearLayout.LayoutParams(-2,ui.dp(Theme.BUTTON_SMALL));
+            actions.addView(ui.quietActionPill("查看图片",R.drawable.ic_images,v->openConnection(word)),new LinearLayout.LayoutParams(-2,-2));
+            LinearLayout.LayoutParams delLp=new LinearLayout.LayoutParams(-2,-2);
             delLp.leftMargin=ui.dp(Theme.SPACE_8);
-            actions.addView(ui.quietPill("删除",R.drawable.ic_trash_2,v->deleteConnection(word)),delLp);
+            actions.addView(ui.quietActionPill("删除",R.drawable.ic_trash_2,v->deleteConnection(word)),delLp);
         }else{
-            actions.addView(ui.quietPill("导入图片",R.drawable.ic_image_plus,v->pickConnectionImage()),new LinearLayout.LayoutParams(-2,ui.dp(Theme.BUTTON_SMALL)));
-            LinearLayout.LayoutParams drawLp=new LinearLayout.LayoutParams(-2,ui.dp(Theme.BUTTON_SMALL));
+            actions.addView(ui.quietActionPill("导入图片",R.drawable.ic_image_plus,v->pickConnectionImage()),new LinearLayout.LayoutParams(-2,-2));
+            LinearLayout.LayoutParams drawLp=new LinearLayout.LayoutParams(-2,-2);
             drawLp.leftMargin=ui.dp(Theme.SPACE_8);
-            actions.addView(ui.quietPill("手绘简图",R.drawable.ic_pen_line,v->openDrawing()),drawLp);
+            actions.addView(ui.quietActionPill("手绘简图",R.drawable.ic_pen_line,v->openDrawing()),drawLp);
         }
-        card.addView(actions,ui.lpMargin(Theme.SPACE_8,0));
+        card.addView(actions,ui.lpMargin(Theme.SPACE_4,0));
     }
 
     private void pickConnectionImage(){
@@ -721,7 +759,7 @@ public final class WordEditorActivity extends ScreenActivity {
     }
     private void openRelations(JSONObject word){
         if(english!=null){
-            if(english.getText().toString().trim().isEmpty()){english.setError("请先填写英文");return;}
+            if(english.getText().toString().trim().isEmpty()){WordUi.setFieldError(english,englishErr,"请先填写英文",true);english.requestFocus();return;}
             if(!save(true))return;
             word=words.optJSONObject(index);
         }
@@ -767,12 +805,18 @@ public final class WordEditorActivity extends ScreenActivity {
         return out;
     }
 
-    private void clearFields(){english=null;chinese=null;category=null;example=null;title=null;}
+    private void clearFields(){english=null;englishErr=null;chinese=null;category=null;example=null;title=null;}
 
     private boolean save(boolean report){
-        if(document==null||english==null||committed)return true;
+        if(document==null||committed)return true;
+        if(english==null){
+            if(taskId==0){
+                try{document.put("cursor",index);Words.writeDraft(this,document);}catch(Exception ignored){}
+            }
+            return true;
+        }
         if(taskId!=0&&english.getText().toString().trim().isEmpty()){
-            if(report)english.setError("英文不能为空");
+            if(report){WordUi.setFieldError(english,englishErr,"英文不能为空",true);english.requestFocus();}
             return false;
         }
         try{
@@ -788,7 +832,10 @@ public final class WordEditorActivity extends ScreenActivity {
             else Senses.ensure(word);
             if(title!=null)document.put("title",title.getText().toString().trim());
             document.put("words",words);
-            if(taskId==0)Words.writeDraft(this,document);
+            if(taskId==0){
+                document.put("cursor",index);
+                Words.writeDraft(this,document);
+            }
             else{
                 JSONObject current=Store.find(this,taskId);
                 if(current==null)throw new Exception("任务已删除");
@@ -839,7 +886,7 @@ public final class WordEditorActivity extends ScreenActivity {
                     index=i;
                     if(quickReview)editingIssue=true;
                     show();
-                    if(english!=null)english.setError("请填写英文单词或删除此卡");
+                    if(english!=null){WordUi.setFieldError(english,englishErr,"请填写英文单词或删除此卡",true);english.requestFocus();}
                     else ui.error("请填写英文单词或删除此卡");
                     return;
                 }
@@ -852,6 +899,7 @@ public final class WordEditorActivity extends ScreenActivity {
             final JSONArray draftLinks=cleanDoc.optJSONArray("draftLinks");
             cleanDoc.remove("draftGroups");
             cleanDoc.remove("draftLinks");
+            cleanDoc.remove("cursor");
             for(int i=0;i<words.length();i++)Words.stableId(words.getJSONObject(i));
             cleanDoc.put("words",words);
             long now=System.currentTimeMillis(),id=Store.prefs(this).getLong("nextId",0)+1;

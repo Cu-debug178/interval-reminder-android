@@ -17,6 +17,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.view.View;
@@ -125,6 +126,18 @@ final class Theme {
     /** Enables tabular lining figures so counters, dates and statistics never jitter in width. */
     static TextView tnum(TextView t){t.setFontFeatureSettings("tnum");return t;}
 
+    /**
+     * Steps long English headwords down smoothly so even 45-character words stay legible and
+     * never clip on 360dp screens or at 1.3× font scale.
+     */
+    static int headwordSize(String value,int maxSp){
+        int n=value==null?0:value.trim().length();
+        if(n>32)return Math.max(20,maxSp-16);
+        if(n>22)return Math.max(22,maxSp-12);
+        if(n>13)return Math.max(24,maxSp-6);
+        return maxSp;
+    }
+
     // ── Drawables ─────────────────────────────────────────────────────────────
     /** Single implementation of continuous-curvature rounded surfaces; radii ≤6dp stay plain arcs. */
     static Drawable shape(Context c,int color,float radiusDp){
@@ -180,6 +193,26 @@ final class Theme {
             mask.setTint(Color.WHITE);
         }
         v.setBackground(new RippleDrawable(ColorStateList.valueOf(rippleColor),background,mask));
+    }
+
+    /**
+     * Ripple whose visual surface and mask are inset inside a larger touch box (e.g. a 36dp
+     * visual pill or circular button inside a 48dp hit target). Keeps the outer background a
+     * RippleDrawable so {@link Motion#press} does not re-wrap it.
+     */
+    static void applyInsetRipple(View v,Drawable background,int rippleColor,int insetH,int insetV){
+        Drawable mask;
+        if(background instanceof SquircleDrawable){
+            mask=((SquircleDrawable)background).asMask();
+        }else if(background!=null&&background.getConstantState()!=null){
+            mask=background.getConstantState().newDrawable().mutate();
+            mask.setTint(Color.WHITE);
+        }else{
+            mask=new ColorDrawable(Color.WHITE);
+        }
+        Drawable content=background==null?null:new InsetDrawable(background,insetH,insetV,insetH,insetV);
+        Drawable insetMask=new InsetDrawable(mask,insetH,insetV,insetH,insetV);
+        v.setBackground(new RippleDrawable(ColorStateList.valueOf(rippleColor),content,insetMask));
     }
 
     /** Borderless circular ripple for icon buttons. */

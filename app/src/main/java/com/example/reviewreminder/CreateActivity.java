@@ -162,7 +162,7 @@ public final class CreateActivity extends ScreenActivity {
         card.setPadding(ui.dp(Theme.SPACE_24), ui.dp(Theme.SPACE_24), ui.dp(Theme.SPACE_24), ui.dp(Theme.SPACE_24));
         prompt = ui.type(english, Theme.T_DISPLAY);
         prompt.setTypeface(Theme.SERIF);
-        prompt.setTextSize(34);
+        prompt.setTextSize(Theme.headwordSize(english, 34));
         prompt.setLetterSpacing(0);
         prompt.setGravity(Gravity.CENTER);
         card.addView(prompt, WordUi.lp());
@@ -469,7 +469,9 @@ public final class CreateActivity extends ScreenActivity {
 
         if (recorded) {
             ui.gap(card, Theme.SPACE_16);
-            card.addView(ui.type("已记入错题本 · 造句问题", Theme.T_CAPTION), WordUi.lp());
+            TextView rec = ui.type("已记入错题本 · 造句问题", Theme.T_CAPTION);
+            rec.setTextColor(Theme.INK_2);
+            card.addView(rec, WordUi.lp());
         }
 
         target.addView(card, WordUi.lp());

@@ -86,26 +86,13 @@ public final class WrongBookActivity extends ScreenActivity {
             }
             body.addView(overview(rows.size(),unmastered+learning,rows),WordUi.lp());
 
-            // Status filter chips (PRD UI-01: 未掌握 / 学习中 / 已掌握筛选).
-            int[] counts={rows.size(),unmastered,learning,mastered};
-            LinearLayout chipRow=ui.row();
-            for(int i=0;i<STATUS_FILTERS.length;i++){
-                final int idx=i;
-                boolean on=statusFilter==idx;
-                TextView chip=Theme.tnum(ui.chip(STATUS_FILTERS[i]+(counts[i]>0?" "+counts[i]:""),on?Theme.PRIMARY:Theme.SUNK,on?android.graphics.Color.WHITE:Theme.INK_2));
-                chip.setPadding(dp(12),dp(6),dp(12),dp(6));
-                chip.setClickable(true);chip.setFocusable(true);
-                Theme.applyRipple(chip,chip.getBackground(),on?Theme.RIPPLE_DARK:Theme.RIPPLE_LIGHT);
-                Motion.press(chip,.95f);
-                chip.setOnClickListener(v->{statusFilter=idx;Feedback.tick(v);render();});
-                LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-2,-2);
-                if(i>0)cp.leftMargin=dp(Theme.SPACE_8);
-                chipRow.addView(chip,cp);
-            }
-            android.widget.HorizontalScrollView hsv=new android.widget.HorizontalScrollView(this);
-            hsv.setHorizontalScrollBarEnabled(false);
-            hsv.addView(chipRow);
-            body.addView(hsv,ui.lpMargin(Theme.SPACE_16,0));
+            // 4-tab Segmented status filter (48dp touch height; concise labels never clip even at 9999 counts / 1.3x).
+            Segmented filterSeg=ui.segmented(STATUS_FILTERS,statusFilter,idx->{
+                if(statusFilter==idx)return;
+                statusFilter=idx;
+                render();
+            });
+            body.addView(filterSeg,ui.lpMargin(Theme.SPACE_16,0));
 
             List<Object[]> filtered=new ArrayList<>();
             for(Object[] row:rows){
@@ -168,7 +155,6 @@ public final class WrongBookActivity extends ScreenActivity {
         LinearLayout figure=ui.row();
         figure.setGravity(Gravity.BOTTOM);
         TextView number=Theme.tnum(ui.type(String.valueOf(count),Theme.T_DISPLAY));
-        number.setTextSize(34);
         number.setIncludeFontPadding(false);
         figure.addView(number);
         TextView unit=ui.type("个错词",Theme.T_CALLOUT);
@@ -176,11 +162,12 @@ public final class WrongBookActivity extends ScreenActivity {
         figure.addView(unit);
         copy.addView(figure);
         TextView caption=Theme.tnum(ui.type(pendingCount>0?pendingCount+" 个待掌握 · 连续独立拼对两次记为已掌握":"全部错词均已掌握",Theme.T_CAPTION));
+        caption.setTextColor(Theme.INK_2);
         caption.setPadding(0,dp(Theme.SPACE_6),0,0);
         copy.addView(caption);
         box.addView(copy,WordUi.weight());
 
-        scenarioButton=ui.quietPill("AI 情景短文",R.drawable.ic_sparkles,v->aiScenarioAll());
+        scenarioButton=ui.quietActionPill("AI 情景短文",R.drawable.ic_sparkles,v->aiScenarioAll());
         scenarioButton.setContentDescription("AI 情景短文（全部错词）");
         if(aiBusy)WordUi.setLoading(scenarioButton,true,"生成中…");
         box.addView(scenarioButton,new LinearLayout.LayoutParams(-2,-2));
@@ -188,6 +175,7 @@ public final class WrongBookActivity extends ScreenActivity {
 
         if(pendingCount>0){
             Button drill=ui.primaryButton("错词专项强化（"+pendingCount+" 词）",v->startWrongDrill(rows));
+            Theme.tnum(drill);
             wrap.addView(drill,ui.lpMargin(Theme.SPACE_16,0));
         }
         return wrap;
@@ -241,11 +229,12 @@ public final class WrongBookActivity extends ScreenActivity {
         row.setMinimumHeight(dp(Theme.ROW_HEIGHT));
         row.setPadding(dp(Theme.ROW_PAD),dp(14),dp(Theme.ROW_PAD),dp(14));
 
-        // Left: headword, meaning, where and when it was missed.
+        // Left: headword, meaning, where and when it was missed (matches PlanDetail 17sp Serif density).
         LinearLayout copy=ui.col();
         TextView english=ui.type(word.optString("english"),Theme.T_HEADLINE);
         english.setTypeface(Theme.SERIF);
-        english.setTextSize(19);
+        english.setMaxLines(2);
+        english.setEllipsize(TextUtils.TruncateAt.END);
         copy.addView(english);
 
         String meaning=word.optString("chinese");
@@ -261,6 +250,7 @@ public final class WrongBookActivity extends ScreenActivity {
         String rounds=roundsText(state);
         String status=WrongBook.status(state)+" · 连续独立正确 "+Math.min(2,state.optInt("streak",0))+"/2";
         TextView record=Theme.tnum(ui.type(rounds.isEmpty()?task.optString("title")+" · "+status:task.optString("title")+" · "+status+" · "+rounds,Theme.T_CAPTION));
+        record.setTextColor(Theme.INK_2);
         record.setMaxLines(2);
         record.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams rp=WordUi.lp();
@@ -407,7 +397,9 @@ public final class WrongBookActivity extends ScreenActivity {
                 TextView l=ui.type(label,Theme.T_CALLOUT);
                 l.setTextColor(color);
                 row.addView(l,WordUi.weight());
-                row.addView(ui.type(fmt.format(new java.util.Date(a.optLong("at"))),Theme.T_CAPTION));
+                TextView at=Theme.tnum(ui.type(fmt.format(new java.util.Date(a.optLong("at"))),Theme.T_CAPTION));
+                at.setTextColor(Theme.INK_2);
+                row.addView(at);
                 box.addView(row,WordUi.lp());
             }
         }

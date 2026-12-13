@@ -77,25 +77,26 @@ public final class TranslationActivity extends ScreenActivity {
         resetPendingAi();
         answer=null;note=null;answerErr=null;feedbackHost=null;gradeSingleBtn=null;gradeAllBtn=null;
         ui.start("AI 翻译训练");
-        ui.body.addView(ui.type("已选 "+words.length()+" 个单词。题目生成后保存在本机 SQLite，节省模式可离线反复练习。",Theme.T_CALLOUT),WordUi.lp());
+        ui.body.addView(Theme.tnum(ui.type("已选 "+words.length()+" 个单词。题目生成后保存在本机 SQLite，节省模式可离线反复练习。",Theme.T_CALLOUT)),WordUi.lp());
 
         ui.section(ui.body,"出题设置",null);
         LinearLayout box=ui.card();
-        box.addView(ui.type("翻译方向",Theme.T_CAPTION),WordUi.lp());
+        TextView dirLbl=ui.type("翻译方向",Theme.T_CAPTION);dirLbl.setTextColor(Theme.INK_2);
+        box.addView(dirLbl,WordUi.lp());
         box.addView(ui.segmented(new String[]{"英译中（默认）","中译英"},directionIndex,i->directionIndex=i),ui.lpMargin(Theme.SPACE_6,Theme.SPACE_16));
 
-        box.addView(ui.type("题目数量",Theme.T_CAPTION),WordUi.lp());
+        TextView cntLbl=ui.type("题目数量",Theme.T_CAPTION);cntLbl.setTextColor(Theme.INK_2);
+        box.addView(cntLbl,WordUi.lp());
         box.addView(ui.segmented(new String[]{"3 题","5 题","8 题","10 题"},countIndex,i->countIndex=i),ui.lpMargin(Theme.SPACE_6,Theme.SPACE_16));
 
-        box.addView(ui.type("难度",Theme.T_CAPTION),WordUi.lp());
+        TextView diffLbl=ui.type("难度",Theme.T_CAPTION);diffLbl.setTextColor(Theme.INK_2);
+        box.addView(diffLbl,WordUi.lp());
         box.addView(ui.segmented(DIFFICULTIES,difficultyIndex,i->difficultyIndex=i),ui.lpMargin(Theme.SPACE_6,Theme.SPACE_16));
 
-        box.addView(ui.type("批改模式",Theme.T_CAPTION),WordUi.lp());
+        TextView modeLbl=ui.type("批改模式",Theme.T_CAPTION);modeLbl.setTextColor(Theme.INK_2);
+        box.addView(modeLbl,WordUi.lp());
         box.addView(ui.segmented(new String[]{"节省模式（自评）","AI 问答批改"},gradingMode,i->gradingMode=i),ui.lpMargin(Theme.SPACE_6,0));
         ui.body.addView(box,WordUi.lp());
-
-        generateBtn=ui.primaryButton("生成小批量题目",v->startGenerate());
-        ui.body.addView(generateBtn,ui.lpMargin(Theme.SPACE_16,0));
 
         genSkeletonHost=ui.col();
         genSkeletonHost.setVisibility(View.GONE);
@@ -118,6 +119,9 @@ public final class TranslationActivity extends ScreenActivity {
             }
             ui.body.addView(list,WordUi.lp());
         }
+        generateBtn=ui.primaryButton("生成小批量题目",v->startGenerate());
+        ui.pin(generateBtn);
+        Notice.setBottomOffset(this,84);
     }
 
     private void startGenerate(){
@@ -237,34 +241,41 @@ public final class TranslationActivity extends ScreenActivity {
         boolean enToZh="en_zh".equals(exercise.optString("direction"));
         String diff=exercise.optString("difficulty","");
         ui.startModal((position+1)+" / "+current.length()+" · "+(enToZh?"英译中":"中译英")+(diff.isEmpty()?"":" · "+diff));
-        ui.barTitle.setTextSize(Theme.CALLOUT_SIZE);
-        ui.barTitle.setTypeface(Theme.MEDIUM);
-        ui.barTitle.setTextColor(Theme.INK_2);
-        ui.barTitle.setFontFeatureSettings("tnum");
-        ui.body.setPadding(ui.dp(Theme.PAGE_PAD),ui.dp(Theme.SPACE_2),ui.dp(Theme.PAGE_PAD),ui.dp(Theme.SPACE_24));
+        Notice.setBottomOffset(this,84);
+        if(ui.bar!=null&&current.length()>1){
+            if(ui.bar.getChildCount()>1)ui.bar.removeViewAt(ui.bar.getChildCount()-1);
+            ImageButton prevBtn=ui.iconButton(R.drawable.ic_chevron_left,"上一题",v->{saveCurrent();if(position>0){position--;showExercise();}});
+            WordUi.enable(prevBtn,position>0);
+            ui.bar.addView(prevBtn,new LinearLayout.LayoutParams(ui.dp(Theme.TOUCH),ui.dp(Theme.TOUCH)));
+            ImageButton nextBtn=ui.iconButton(R.drawable.ic_chevron_right,"下一题",v->{saveCurrent();if(position+1<current.length()){position++;showExercise();}});
+            WordUi.enable(nextBtn,position+1<current.length());
+            ui.bar.addView(nextBtn,new LinearLayout.LayoutParams(ui.dp(Theme.TOUCH),ui.dp(Theme.TOUCH)));
+        }
 
         ProgressLine bar=new ProgressLine(this);
         bar.set((position+1)/(float)Math.max(1,current.length()),false);
-        ui.body.addView(bar,ui.lpMargin(0,Theme.SPACE_16));
+        ui.body.addView(bar,ui.lpMargin(0,Theme.SPACE_20));
 
-        // Prompt card with visible speaker icon for English text (PRD VO-04).
+        // Prompt card with visible 48dp speaker icon for English text (PRD VO-04).
         LinearLayout card=ui.card();
         LinearLayout promptRow=ui.row();
         promptRow.setGravity(Gravity.TOP);
         TextView prompt=ui.type(exercise.optString("prompt"),Theme.T_HEADLINE);
-        prompt.setTextSize(20);
         if(enToZh)prompt.setTypeface(Theme.SERIF);
         promptRow.addView(prompt,WordUi.weight());
         final String englishText=enToZh?exercise.optString("prompt"):exercise.optString("reference");
         if(enToZh){
             ImageButton speakBtn=ui.iconButton(R.drawable.ic_volume_2,"朗读题目英文",v->speech.speak(englishText,"translation"));
-            promptRow.addView(speakBtn,new LinearLayout.LayoutParams(ui.dp(44),ui.dp(44)));
+            LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(ui.dp(Theme.TOUCH),ui.dp(Theme.TOUCH));
+            sp.rightMargin=-ui.dp(Theme.SPACE_12);
+            sp.topMargin=-ui.dp(Theme.SPACE_8);
+            promptRow.addView(speakBtn,sp);
             prompt.setClickable(true);prompt.setFocusable(true);
             Theme.applyRipple(prompt,null,Theme.RIPPLE_LIGHT);
             prompt.setOnClickListener(v->speech.speak(englishText,"translation"));
         }
         card.addView(promptRow,WordUi.lp());
-        ui.body.addView(card,ui.lpMargin(0,Theme.SPACE_16));
+        ui.body.addView(card,ui.lpMargin(0,Theme.SPACE_20));
 
         TextView ansLabel=ui.type("你的翻译",Theme.T_CALLOUT);
         ansLabel.setTypeface(Theme.MEDIUM);
@@ -289,14 +300,6 @@ public final class TranslationActivity extends ScreenActivity {
             }
             public void afterTextChanged(Editable e){}
         });
-        ui.gap(ui.body,Theme.SPACE_16);
-
-        gradeSingleBtn=ui.primaryButton(gradingMode==0?"保存并查看参考答案":"保存并 AI 批改本题",v->{
-            saveCurrent();
-            if(gradingMode==0)showReference(exercise);
-            else gradeSingle(exercise,englishText);
-        });
-        ui.body.addView(gradeSingleBtn,WordUi.lp());
 
         gradeAllBtn=null;
         if(gradingMode==1&&current.length()>1){
@@ -304,36 +307,32 @@ public final class TranslationActivity extends ScreenActivity {
                 saveCurrent();
                 gradeAllAnswered(exercise,englishText);
             });
-            ui.body.addView(gradeAllBtn,ui.lpMargin(Theme.SPACE_8,0));
+            ui.body.addView(gradeAllBtn,ui.lpMargin(Theme.SPACE_12,0));
         }
 
         // Dedicated feedback container so skeleton card swaps into final feedback card without jump.
         feedbackHost=ui.col();
-        ui.body.addView(feedbackHost,ui.lpMargin(Theme.SPACE_12,0));
+        ui.body.addView(feedbackHost,ui.lpMargin(Theme.SPACE_16,0));
         renderFeedbackCard(exercise,englishText);
 
         if(gradingMode==0){
-            ui.gap(ui.body,Theme.SPACE_12);
+            ui.gap(ui.body,Theme.SPACE_16);
             note=ui.field("备注（可选）",exercise.optString("note"),2);
             LinearLayout ratings=ui.row();
             String[] labels={"正确","部分正确","错误"};
+            // Self-rating uses tonal highlight (never a second filled primaryButton) so the pinned footer owns the sole primary action.
             for(int i=0;i<labels.length;i++){
                 final String label=labels[i];
                 boolean chosen=label.equals(exercise.optString("selfRating"));
-                Button b=chosen?ui.primaryButton(label,v->rateSelf(exercise,label)):ui.secondaryButton(label,v->rateSelf(exercise,label));
-                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,ui.dp(46),1);
-                if(i>0)lp.leftMargin=ui.dp(6);
+                Button b=chosen?ui.tonalButton(label,R.drawable.ic_check,v->rateSelf(exercise,label)):ui.secondaryButton(label,v->rateSelf(exercise,label));
+                b.setMinHeight(ui.dp(Theme.TOUCH));b.setMinimumHeight(ui.dp(Theme.TOUCH));
+                b.setPadding(ui.dp(Theme.SPACE_8),0,ui.dp(Theme.SPACE_8),0);
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-2,1);
+                if(i>0)lp.leftMargin=ui.dp(Theme.SPACE_6);
                 ratings.addView(b,lp);
             }
             ui.body.addView(ratings,WordUi.lp());
         }
-
-        LinearLayout nav=ui.row();
-        nav.addView(ui.ghostButton("上一题",v->{saveCurrent();if(position>0){position--;showExercise();}else ui.toast("已经是第一题");}),new LinearLayout.LayoutParams(0,ui.dp(48),1));
-        LinearLayout.LayoutParams nextLp=new LinearLayout.LayoutParams(0,ui.dp(48),1);
-        nextLp.leftMargin=ui.dp(8);
-        nav.addView(ui.ghostButton(position+1<current.length()?"下一题":"完成并返回",v->{saveCurrent();if(position+1<current.length()){position++;showExercise();}else showSetup();}),nextLp);
-        ui.body.addView(nav,ui.lpMargin(Theme.SPACE_16,0));
 
         LinearLayout tools=ui.row();
         tools.setGravity(Gravity.CENTER);
@@ -346,7 +345,20 @@ public final class TranslationActivity extends ScreenActivity {
                 current=new JSONArray().put(copy);position=0;showExercise();
             }catch(Exception e){ui.error(e.getMessage());}
         }));
-        ui.body.addView(tools,ui.lpMargin(Theme.SPACE_8,0));
+        ui.body.addView(tools,ui.lpMargin(Theme.SPACE_12,0));
+
+        // Pin primary action beside Next/Done so long prompts, feedback or keyboard never push actions out of reach.
+        Button navBtn=ui.secondaryButton(position+1<current.length()?"下一题":"完成并返回",v->{
+            saveCurrent();
+            if(position+1<current.length()){position++;showExercise();}
+            else showSetup();
+        });
+        gradeSingleBtn=ui.primaryButton(gradingMode==0?"查看参考答案":"AI 批改本题",v->{
+            saveCurrent();
+            if(gradingMode==0)showReference(exercise);
+            else gradeSingle(exercise,englishText);
+        });
+        ui.pinPair(navBtn,gradeSingleBtn);
     }
 
     private void rateSelf(JSONObject exercise,String label){
@@ -377,7 +389,10 @@ public final class TranslationActivity extends ScreenActivity {
         LinearLayout refHead=ui.row();
         refHead.addView(ui.type(!exercise.optString("aiFeedback").isEmpty()?"AI 批改反馈":"参考译文",Theme.T_OVERLINE),WordUi.weight());
         ImageButton refSpeak=ui.iconButton(R.drawable.ic_volume_2,"朗读参考英文",v->speech.speak(englishText,"translation_answer"));
-        refHead.addView(refSpeak,new LinearLayout.LayoutParams(ui.dp(40),ui.dp(40)));
+        LinearLayout.LayoutParams rp=new LinearLayout.LayoutParams(ui.dp(Theme.TOUCH),ui.dp(Theme.TOUCH));
+        rp.rightMargin=-ui.dp(Theme.SPACE_12);
+        rp.topMargin=-ui.dp(Theme.SPACE_8);
+        refHead.addView(refSpeak,rp);
         refCard.addView(refHead,WordUi.lp());
         String content=!exercise.optString("aiFeedback").isEmpty()
             ?exercise.optString("aiFeedback")+"\n\n"+referenceText(exercise)

@@ -26,16 +26,25 @@ final class Notifications {
         try{target=context.getPackageManager().getApplicationInfo(context.getPackageName(),0).targetSdkVersion;}catch(Exception ignored){target=28;}
         return target>=31;
     }
-    static void openNotifications(Activity activity){
+    static boolean openNotifications(Activity activity){
         ensureChannel(activity);
-        Intent intent=new Intent("android.settings.APP_NOTIFICATION_SETTINGS").putExtra("android.provider.extra.APP_PACKAGE",activity.getPackageName());
-        try{activity.startActivity(intent);}catch(Exception ignored){openAppDetails(activity);}
+        String pkg=activity.getPackageName();
+        Intent intent=new Intent("android.settings.APP_NOTIFICATION_SETTINGS")
+                .putExtra("android.provider.extra.APP_PACKAGE",pkg)
+                .putExtra("app_package",pkg)
+                .putExtra("app_uid",activity.getApplicationInfo().uid);
+        try{activity.startActivity(intent);return true;}
+        catch(Exception ignored){return openAppDetails(activity);}
     }
-    static void openExactAlarmSettings(Activity activity){
+    static boolean openExactAlarmSettings(Activity activity){
         Intent intent=new Intent("android.settings.REQUEST_SCHEDULE_EXACT_ALARM").setData(Uri.parse("package:"+activity.getPackageName()));
-        try{activity.startActivity(intent);}catch(Exception ignored){openAppDetails(activity);}
+        try{activity.startActivity(intent);return true;}
+        catch(Exception ignored){return openAppDetails(activity);}
     }
-    private static void openAppDetails(Activity activity){try{activity.startActivity(new Intent("android.settings.APPLICATION_DETAILS_SETTINGS").setData(Uri.parse("package:"+activity.getPackageName())));}catch(Exception ignored){}}
+    private static boolean openAppDetails(Activity activity){
+        try{activity.startActivity(new Intent("android.settings.APPLICATION_DETAILS_SETTINGS").setData(Uri.parse("package:"+activity.getPackageName())));return true;}
+        catch(Exception ignored){Notice.error(activity,"无法打开系统设置，请在系统设置中手动开启权限");return false;}
+    }
     static String channel(Context context){return Store.prefs(context).getBoolean("reminderSound",true)?"reviews":"reviews_silent";}
     static void ensureChannel(Context context){
         if(Build.VERSION.SDK_INT<26)return;

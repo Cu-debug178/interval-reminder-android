@@ -38,7 +38,8 @@ final class Segmented extends FrameLayout {
         labels.setElevation(Theme.dp(c,2)); // labels must draw above the elevated thumb
         items=new TextView[options.length];
         selected=Math.max(0,Math.min(options.length-1,initial));
-        int sidePad=Theme.dp(c,options.length>=5?4:6);
+        // Tighter side padding on 5-segment controls prevents 3-char Chinese labels from clipping at 360dp @ 1.3x.
+        int sidePad=Theme.dp(c,options.length>=5?2:6);
         for(int i=0;i<options.length;i++){
             final int index=i;TextView t=new TextView(c);t.setText(options[i]);t.setGravity(Gravity.CENTER);t.setTextSize(Theme.CALLOUT_SIZE);t.setMaxLines(1);
             Theme.tnum(t);

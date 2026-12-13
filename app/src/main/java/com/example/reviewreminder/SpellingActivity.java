@@ -158,8 +158,8 @@ public final class SpellingActivity extends ScreenActivity {
         counter.setTextColor(Theme.INK_2);
         counter.setFontFeatureSettings("tnum");
 
-        tally = ui.type("", Theme.T_CAPTION);
-        tally.setFontFeatureSettings("tnum");
+        tally = Theme.tnum(ui.type("", Theme.T_CAPTION));
+        tally.setTextColor(Theme.INK_2);
         tally.setPadding(0, 0, ui.dp(Theme.PAGE_PAD), 0);
         if (ui.bar != null) {
             if (ui.bar.getChildCount() > 1) ui.bar.removeViewAt(ui.bar.getChildCount() - 1);
@@ -218,11 +218,14 @@ public final class SpellingActivity extends ScreenActivity {
 
         LinearLayout card = ui.card();
         card.setGravity(Gravity.CENTER);
-        card.setMinimumHeight(ui.dp(176));
+        card.setMinimumHeight(ui.dp(156));
         card.setPadding(ui.dp(Theme.SPACE_24), ui.dp(Theme.SPACE_24), ui.dp(Theme.SPACE_24), ui.dp(Theme.SPACE_24));
-        TextView meaning = ui.type(word.optString("chinese", ""), Theme.T_TITLE);
-        meaning.setTextSize(22);
+        String meaningCopy = word.optString("chinese", "").trim();
+        boolean emptyMeaning = meaningCopy.isEmpty();
+        TextView meaning = ui.type(emptyMeaning ? "暂无中文释义（可点朗读听词拼写）" : meaningCopy,
+                (emptyMeaning || meaningCopy.length() > 36) ? Theme.T_HEADLINE : Theme.T_TITLE);
         meaning.setTypeface(Theme.MEDIUM);
+        if (emptyMeaning) meaning.setTextColor(Theme.INK_2);
         meaning.setGravity(Gravity.CENTER);
         meaning.setLineSpacing(0, 1.25f);
         card.addView(meaning, WordUi.lp());
@@ -246,13 +249,17 @@ public final class SpellingActivity extends ScreenActivity {
         answer.setTextSize(24);
         answer.setHint(sansHint("输入英文单词", 16));
         answer.setGravity(Gravity.CENTER);
-        answer.setPadding(ui.dp(Theme.SPACE_16), 0, ui.dp(Theme.SPACE_16), 0);
+        answer.setPadding(ui.dp(Theme.SPACE_16), ui.dp(Theme.SPACE_12), ui.dp(Theme.SPACE_16), ui.dp(Theme.SPACE_12));
+        answer.setMinHeight(ui.dp(64));
+        answer.setMinimumHeight(ui.dp(64));
         answer.setSelection(answer.getText().length());
         answer.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
             public void onTextChanged(CharSequence s, int start, int before, int count) {
                 draft = s.toString();
-                if (hint != null && hint.getVisibility() == View.VISIBLE && s.length() > 0) hint.setVisibility(View.GONE);
+                if (hint != null && hint.getVisibility() == View.VISIBLE && s.toString().trim().length() > 0) {
+                    WordUi.setFieldError(answer, hint, null, false);
+                }
             }
             public void afterTextChanged(Editable e) {}
         });
@@ -261,20 +268,16 @@ public final class SpellingActivity extends ScreenActivity {
             else check(word, v);
             return true;
         });
-        LinearLayout.LayoutParams answerLp = ui.lpMargin(Theme.SPACE_16, 0);
-        answerLp.height = ui.dp(64);
-        stage.addView(answer, answerLp);
+        stage.addView(answer, ui.lpMargin(Theme.SPACE_16, 0));
 
         hintLabel = ui.type(hintUsed ? "已使用读音提示，答对后仍需独立拼写" : "", Theme.T_CAPTION);
         hintLabel.setGravity(Gravity.CENTER);
         hintLabel.setTextColor(Theme.INK_2);
         stage.addView(hintLabel, ui.lpMargin(Theme.SPACE_8, 0));
 
-        hint = ui.type("", Theme.T_CAPTION);
-        hint.setTextColor(Theme.DANGER);
+        hint = WordUi.fieldErrorView(this);
         hint.setGravity(Gravity.CENTER);
-        hint.setVisibility(View.GONE);
-        stage.addView(hint, ui.lpMargin(Theme.SPACE_8, 0));
+        stage.addView(hint, WordUi.lp());
 
         verdict = ui.col();
         verdict.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -440,13 +443,14 @@ public final class SpellingActivity extends ScreenActivity {
             ui.gap(verdict, Theme.SPACE_8);
             TextView spelled = ui.type(expected, Theme.T_TITLE);
             spelled.setTypeface(Theme.SERIF);
-            spelled.setTextSize(28);
+            spelled.setTextSize(Theme.headwordSize(expected, 28));
             spelled.setGravity(Gravity.CENTER);
             spelled.setTextIsSelectable(true);
             verdict.addView(spelled, WordUi.lp());
             if (outcome != null) {
                 ui.gap(verdict, Theme.SPACE_8);
                 TextView noted = ui.type("已记入错题本，稍后会再次出现", Theme.T_CAPTION);
+                noted.setTextColor(Theme.INK_2);
                 noted.setGravity(Gravity.CENTER);
                 verdict.addView(noted, WordUi.lp());
             }
@@ -475,9 +479,7 @@ public final class SpellingActivity extends ScreenActivity {
 
     private void showHint(String message) {
         Motion.layout(stage);
-        hint.setText(message);
-        hint.setVisibility(View.VISIBLE);
-        Motion.shake(answerInput);
+        WordUi.setFieldError(answerInput, hint, message, true);
         answerInput.requestFocus();
     }
 
@@ -510,7 +512,7 @@ public final class SpellingActivity extends ScreenActivity {
         TextView title = ui.type("拼写完成", Theme.T_TITLE);
         stage.addView(title, WordUi.lp());
         ui.gap(stage, Theme.SPACE_8);
-        TextView line = ui.type(session.initialTotal() + " 个目标词均已独立完成", Theme.T_CALLOUT);
+        TextView line = Theme.tnum(ui.type(session.initialTotal() + " 个目标词均已独立完成", Theme.T_CALLOUT));
         stage.addView(line, WordUi.lp());
         ui.gap(stage, Theme.SPACE_24);
         LinearLayout card = ui.card();
@@ -551,6 +553,7 @@ public final class SpellingActivity extends ScreenActivity {
         number.setGravity(Gravity.CENTER);
         column.addView(number, WordUi.lp());
         TextView caption = ui.type(label, Theme.T_CAPTION);
+        caption.setTextColor(Theme.INK_2);
         caption.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams cp = WordUi.lp();
         cp.topMargin = ui.dp(Theme.SPACE_4);

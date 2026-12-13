@@ -151,14 +151,14 @@ public final class SenseQuizActivity extends ScreenActivity {
         card.setGravity(Gravity.CENTER);
         card.setMinimumHeight(ui.dp(156));
         card.setPadding(ui.dp(Theme.SPACE_24),ui.dp(Theme.SPACE_24),ui.dp(Theme.SPACE_24),ui.dp(Theme.SPACE_24));
-        card.setBackground(Theme.shape(this,Theme.SURFACE,24));
+        card.setBackground(Theme.shape(this,Theme.SURFACE,Theme.RADIUS_CARD));
         String headword=word.optString("english");
         TextView english=new TextView(this);
         english.setText(headword);
         english.setGravity(Gravity.CENTER);
         english.setTypeface(Theme.SERIF);
         english.setTextColor(Theme.INK);
-        english.setTextSize(headword.length()>22?26:headword.length()>13?30:36);
+        english.setTextSize(Theme.headwordSize(headword,36));
         english.setLetterSpacing(-0.01f);
         english.setLineSpacing(0,1.1f);
         card.addView(english,WordUi.lp());
@@ -271,9 +271,9 @@ public final class SenseQuizActivity extends ScreenActivity {
                 paint(row,text,mark,Theme.PRIMARY_SOFT,Theme.PRIMARY,R.drawable.ic_check);
             }else if(row==chosen&&!chosenCorrect){
                 paint(row,text,mark,Theme.DANGER_SOFT,Theme.DANGER,R.drawable.ic_x);
-            }else if(Motion.enabled(this)){
-                row.animate().alpha(.45f).setDuration(Theme.ENTER_MS).setInterpolator(Motion.EASE).start();
-            }else row.setAlpha(.45f);
+            }else{
+                Motion.dim(row,.45f);
+            }
         }
     }
 
@@ -322,6 +322,7 @@ public final class SenseQuizActivity extends ScreenActivity {
         hero.addView(score,ui.lpMargin(Theme.SPACE_8,0));
         if(wrong>0){
             TextView note=ui.type("答错的义项已记入错题本。",Theme.T_CAPTION);
+            note.setTextColor(Theme.INK_2);
             note.setGravity(Gravity.CENTER);
             hero.addView(note,ui.lpMargin(Theme.SPACE_16,0));
         }

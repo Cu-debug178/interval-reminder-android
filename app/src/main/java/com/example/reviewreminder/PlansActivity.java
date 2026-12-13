@@ -9,17 +9,13 @@ import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.EditText;
-import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import org.json.JSONArray;
 import org.json.JSONObject;
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Calendar;
-import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 
@@ -35,8 +31,7 @@ public final class PlansActivity extends ScreenActivity {
     private String searchQuery="";
     private LinearLayout listHost;
     private EditText searchField;
-    private HorizontalScrollView chipScroll;
-    private TextView[] filterChips=new TextView[FILTER_LABELS.length];
+    private Segmented filterSegmented;
 
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
@@ -101,12 +96,12 @@ public final class PlansActivity extends ScreenActivity {
         statCol(summaryCard,String.valueOf(doneCount),"已完成",Theme.INK_2);
         body.addView(summaryCard,ui.lpMargin(Theme.SPACE_4,Theme.SPACE_16));
 
-        // Search input.
+        // Search input (48dp touch height).
         searchField=WordUi.input(this,"搜索计划名称或单词…",searchQuery);
         searchField.setSingleLine(true);
-        searchField.setMinHeight(dp(44));
-        searchField.setMinimumHeight(dp(44));
-        searchField.setPadding(dp(14),dp(8),dp(14),dp(8));
+        searchField.setMinHeight(dp(Theme.TOUCH));
+        searchField.setMinimumHeight(dp(Theme.TOUCH));
+        searchField.setPadding(dp(14),dp(10),dp(14),dp(10));
         searchField.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int st,int c,int a){}
             public void onTextChanged(CharSequence s,int st,int b,int c){searchQuery=s.toString();refresh();}
@@ -114,30 +109,13 @@ public final class PlansActivity extends ScreenActivity {
         });
         body.addView(searchField,ui.lpMargin(0,Theme.SPACE_12));
 
-        // Filter chips strip (Paper & Ink style — no raw Android Spinner).
-        chipScroll=new HorizontalScrollView(this);
-        chipScroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout chipRow=ui.row();
-        for(int i=0;i<FILTER_LABELS.length;i++){
-            final int idx=i;
-            TextView chip=Theme.tnum(ui.chip(FILTER_LABELS[i],Theme.SUNK,Theme.INK_2));
-            chip.setPadding(dp(14),dp(7),dp(14),dp(7));
-            chip.setClickable(true);
-            chip.setFocusable(true);
-            Motion.press(chip,.95f);
-            chip.setOnClickListener(v->{
-                if(filter==idx)return;
-                filter=idx;
-                Feedback.tick(v);
-                refresh();
-            });
-            LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-2,-2);
-            if(i>0)cp.leftMargin=dp(Theme.SPACE_8);
-            chipRow.addView(chip,cp);
-            filterChips[i]=chip;
-        }
-        chipScroll.addView(chipRow);
-        body.addView(chipScroll,ui.lpMargin(0,Theme.SPACE_16));
+        // 5-tab Segmented filter (48dp touch height, concise labels that never truncate on 360dp @ 1.3x).
+        filterSegmented=ui.segmented(FILTER_LABELS,filter,idx->{
+            if(filter==idx)return;
+            filter=idx;
+            refresh();
+        });
+        body.addView(filterSegmented,ui.lpMargin(0,Theme.SPACE_12));
 
         listHost=ui.col();
         body.addView(listHost,WordUi.lp());
@@ -148,28 +126,6 @@ public final class PlansActivity extends ScreenActivity {
         if(listHost==null)return;
         listHost.removeAllViews();
         JSONArray tasks=Store.tasks(this);
-
-        // Update filter chip counts & styles.
-        int[] counts=new int[FILTER_LABELS.length];
-        for(int i=0;i<tasks.length();i++){
-            JSONObject t=tasks.optJSONObject(i);
-            if(t==null)continue;
-            counts[0]++;
-            String st=status(t);
-            if("进行中".equals(st))counts[1]++;
-            else if("未开始".equals(st))counts[2]++;
-            else if("已完成".equals(st))counts[3]++;
-            else if("已归档".equals(st))counts[4]++;
-        }
-        for(int i=0;i<FILTER_LABELS.length;i++){
-            TextView chip=filterChips[i];
-            if(chip==null)continue;
-            boolean on=filter==i;
-            chip.setText(FILTER_LABELS[i]+(counts[i]>0?" "+counts[i]:""));
-            chip.setBackground(Theme.shape(this,on?Theme.PRIMARY:Theme.SUNK,Theme.RADIUS_CHIP));
-            chip.setTextColor(on?Color.WHITE:Theme.INK_2);
-            Theme.applyRipple(chip,chip.getBackground(),on?Theme.RIPPLE_DARK:Theme.RIPPLE_LIGHT);
-        }
 
         // Filter tasks by category & search query.
         String q=searchQuery==null?"":searchQuery.trim().toLowerCase(Locale.ROOT);
@@ -197,32 +153,32 @@ public final class PlansActivity extends ScreenActivity {
                 };
             }else{
                 actionLabel="查看全部计划";
-                actionRun=v->{filter=0;Feedback.tick(v);refresh();};
+                actionRun=v->{filter=0;if(filterSegmented!=null)filterSegmented.setSelected(0,true);Feedback.tick(v);refresh();};
             }
             listHost.addView(ui.empty(R.drawable.ic_book_open,title,detail,actionLabel,actionRun),WordUi.lp());
             return;
         }
 
+        ui.section(listHost,FILTER_LABELS[filter],matched.size()+" 组");
         java.util.Set<Long> mappedTasks=WordRelations.tasksWithRelations(this);
         if(listView){
             LinearLayout group=ui.group();
             for(JSONObject task:matched)addListRow(group,task);
             listHost.addView(group,WordUi.lp());
         }else{
-            // 2-column bookshelf grid with crisp uniform book-cover proportions.
-            int bookHeight=dp(184);
+            // 2-column bookshelf grid: row grows with 1.3x font scale instead of fixed 184dp clipping.
             for(int i=0;i<matched.size();i+=2){
                 LinearLayout row=ui.row();
-                row.setGravity(Gravity.TOP);
-                LinearLayout.LayoutParams leftLp=new LinearLayout.LayoutParams(0,bookHeight,1);
+                row.setGravity(Gravity.FILL_VERTICAL);
+                LinearLayout.LayoutParams leftLp=new LinearLayout.LayoutParams(0,-1,1);
                 leftLp.rightMargin=dp(Theme.SPACE_6);
                 row.addView(bookCard(matched.get(i),mappedTasks.contains(matched.get(i).optLong("id"))),leftLp);
                 if(i+1<matched.size()){
-                    LinearLayout.LayoutParams rightLp=new LinearLayout.LayoutParams(0,bookHeight,1);
+                    LinearLayout.LayoutParams rightLp=new LinearLayout.LayoutParams(0,-1,1);
                     rightLp.leftMargin=dp(Theme.SPACE_6);
                     row.addView(bookCard(matched.get(i+1),mappedTasks.contains(matched.get(i+1).optLong("id"))),rightLp);
                 }else{
-                    LinearLayout.LayoutParams spacerLp=new LinearLayout.LayoutParams(0,bookHeight,1);
+                    LinearLayout.LayoutParams spacerLp=new LinearLayout.LayoutParams(0,-1,1);
                     spacerLp.leftMargin=dp(Theme.SPACE_6);
                     row.addView(new View(this),spacerLp);
                 }
@@ -247,9 +203,9 @@ public final class PlansActivity extends ScreenActivity {
 
         LinearLayout shell=ui.row();
         shell.setGravity(Gravity.FILL_VERTICAL);
-        shell.setBackground(Theme.shape(this,Theme.SURFACE,Theme.RADIUS_CARD,Theme.HAIRLINE,1));
+        shell.setBackground(Theme.shape(this,Theme.SURFACE,Theme.RADIUS_CARD));
         shell.setClipToOutline(true);
-        shell.setMinimumHeight(dp(168));
+        shell.setMinimumHeight(dp(180));
 
         // Book spine stripe on the left edge.
         View spine=new View(this);
@@ -270,9 +226,8 @@ public final class PlansActivity extends ScreenActivity {
         }
         inner.addView(top,WordUi.lp());
 
-        // Book title.
+        // Book title (official T_HEADLINE scale).
         TextView title=ui.type(task.optString("title","未命名计划"),Theme.T_HEADLINE);
-        title.setTextSize(16);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
         inner.addView(title,ui.lpMargin(Theme.SPACE_12,0));
@@ -281,7 +236,7 @@ public final class PlansActivity extends ScreenActivity {
         String meta=wordCount>0
             ?(wordCount+" 词 · 掌握 "+String.format(Locale.CHINA,"%.1f",Mastery.average(task.optJSONArray("words")))+"/5")
             :"无单词提醒任务";
-        TextView metaView=ui.type(meta,Theme.T_CAPTION);
+        TextView metaView=Theme.tnum(ui.type(meta,Theme.T_CAPTION));
         metaView.setTextColor(Theme.INK_2);
         metaView.setMaxLines(1);
         metaView.setEllipsize(TextUtils.TruncateAt.END);
@@ -292,12 +247,16 @@ public final class PlansActivity extends ScreenActivity {
 
         // Round + due info.
         LinearLayout foot=ui.row();
-        TextView round=ui.type("第 "+stage+"/"+total+" 轮",Theme.T_CAPTION);
-        round.setFontFeatureSettings("tnum");
+        TextView round=Theme.tnum(ui.type("第 "+stage+"/"+total+" 轮",Theme.T_CAPTION));
+        round.setTextColor(Theme.INK_2);
+        round.setSingleLine(true);
         foot.addView(round,WordUi.weight());
-        TextView dueText=ui.type(dueCaption(task,st),Theme.T_CAPTION);
-        dueText.setTextColor("进行中".equals(st)&&task.optLong("due")<=System.currentTimeMillis()?Theme.DANGER:Theme.INK_3);
-        foot.addView(dueText);
+        TextView dueText=Theme.tnum(ui.type(dueCaption(task,st),Theme.T_CAPTION));
+        dueText.setSingleLine(true);
+        dueText.setTextColor("进行中".equals(st)&&task.optLong("due")<=System.currentTimeMillis()?Theme.DANGER:Theme.INK_2);
+        LinearLayout.LayoutParams dlp=new LinearLayout.LayoutParams(-2,-2);
+        dlp.leftMargin=dp(Theme.SPACE_4);
+        foot.addView(dueText,dlp);
         inner.addView(foot,ui.lpMargin(Theme.SPACE_12,Theme.SPACE_6));
 
         ProgressLine line=new ProgressLine(this);
@@ -328,13 +287,13 @@ public final class PlansActivity extends ScreenActivity {
     private void statCol(LinearLayout parent,String value,String label,int color){
         LinearLayout col=ui.col();
         col.setGravity(Gravity.CENTER_HORIZONTAL);
-        TextView n=ui.type(value,Theme.T_HEADLINE);
-        n.setTextSize(20);
+        TextView n=Theme.tnum(ui.type(value,Theme.T_TITLE));
         n.setTextColor(color);
-        n.setFontFeatureSettings("tnum");
+        n.setMaxLines(1);
         n.setGravity(Gravity.CENTER);
         col.addView(n);
         TextView l=ui.type(label,Theme.T_CAPTION);
+        l.setTextColor(Theme.INK_2);
         l.setGravity(Gravity.CENTER);
         col.addView(l,ui.lpMargin(2,0));
         parent.addView(col,WordUi.weight());
@@ -375,12 +334,7 @@ public final class PlansActivity extends ScreenActivity {
         if(due<=0)return "";
         long now=System.currentTimeMillis();
         if(due<=now)return "已到期";
-        Calendar today=Calendar.getInstance(),d=Calendar.getInstance();
-        d.setTimeInMillis(due);
-        if(today.get(Calendar.YEAR)==d.get(Calendar.YEAR)&&today.get(Calendar.DAY_OF_YEAR)==d.get(Calendar.DAY_OF_YEAR)){
-            return new SimpleDateFormat("今天 HH:mm",Locale.CHINA).format(new Date(due));
-        }
-        return new SimpleDateFormat("M/d HH:mm",Locale.CHINA).format(new Date(due));
+        return WordUi.relativeTime(due);
     }
 
     private static int spineColor(String st){

@@ -61,9 +61,18 @@ final class WordUi {
     void start(String title){start(title,R.drawable.ic_arrow_left,"返回",0,null,null);}
     /** Back-arrow page with a trailing icon action (e.g. ⋯ more). */
     void start(String title,int trailingIcon,String trailingDescription,View.OnClickListener trailing){start(title,R.drawable.ic_arrow_left,"返回",trailingIcon,trailingDescription,trailing);}
-    /** Immersive study flow page (review, spelling, quiz, writing): no ✕ button; system back exits. */
-    void startModal(String title){start(title,0,null,0,null,null);}
-    void startModal(String title,int trailingIcon,String trailingDescription,View.OnClickListener trailing){start(title,0,null,trailingIcon,trailingDescription,trailing);}
+    /** Immersive study flow page (review, spelling, quiz, writing): shared modal chrome & body inset. */
+    void startModal(String title){startModal(title,0,null,null);}
+    void startModal(String title,int trailingIcon,String trailingDescription,View.OnClickListener trailing){
+        start(title,0,null,trailingIcon,trailingDescription,trailing);
+        if(barTitle!=null){
+            barTitle.setTextSize(Theme.CALLOUT_SIZE);
+            barTitle.setTypeface(Theme.MEDIUM);
+            barTitle.setTextColor(Theme.INK_2);
+            Theme.tnum(barTitle);
+        }
+        if(body!=null)body.setPadding(dp(Theme.PAGE_PAD),dp(Theme.SPACE_2),dp(Theme.PAGE_PAD),dp(Theme.SPACE_24));
+    }
 
     void start(String title,int leadingIcon,String leadingDescription,int trailingIcon,String trailingDescription,View.OnClickListener trailing){
         LinearLayout screen=col();screen.setBackgroundColor(Theme.BG);
@@ -112,7 +121,10 @@ final class WordUi {
         a.getWindow().setNavigationBarColor(Theme.BG);
         int flags=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
         if(android.os.Build.VERSION.SDK_INT>=26)flags|=0x10;
-        a.getWindow().getDecorView().setSystemUiVisibility(flags);
+        View decor=a.getWindow().getDecorView();
+        decor.setSystemUiVisibility(flags);
+        // Keep Paper & Ink light surfaces from being inverted by OEM force-dark when system dark mode is on.
+        if(android.os.Build.VERSION.SDK_INT>=29)decor.setForceDarkAllowed(false);
     }
 
     LinearLayout pageChrome(String title){return pageChrome(title,R.drawable.ic_arrow_left,"返回",0,null,null);}
@@ -141,8 +153,8 @@ final class WordUi {
     /** Small section heading above a group; optional trailing caption on the right. */
     LinearLayout section(LinearLayout parent,String label,String trailing){
         LinearLayout r=row();r.setPadding(dp(Theme.SPACE_4),dp(Theme.SPACE_24),dp(Theme.SPACE_4),dp(Theme.SPACE_8));
-        TextView t=type(label,Theme.T_LABEL);t.setTextSize(Theme.CALLOUT_SIZE);t.setTextColor(Theme.INK_2);r.addView(t,weight());
-        if(trailing!=null&&!trailing.isEmpty()){TextView tr=type(trailing,Theme.T_CAPTION);r.addView(tr);}
+        TextView t=Theme.tnum(type(label,Theme.T_LABEL));t.setTextSize(Theme.CALLOUT_SIZE);t.setTextColor(Theme.INK_2);r.addView(t,weight());
+        if(trailing!=null&&!trailing.isEmpty()){TextView tr=Theme.tnum(type(trailing,Theme.T_CAPTION));tr.setTextColor(Theme.INK_2);r.addView(tr);}
         parent.addView(r,lp());return r;
     }
 
@@ -179,9 +191,9 @@ final class WordUi {
         LinearLayout r=row();r.setMinimumHeight(dp(Theme.ROW_HEIGHT));r.setPadding(dp(Theme.ROW_PAD),dp(Theme.SPACE_12),dp(chevron?Theme.SPACE_12:Theme.ROW_PAD),dp(Theme.SPACE_12));
         if(icon!=0){ImageView i=icon(icon,Theme.INK_2);LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(dp(Theme.ICON),dp(Theme.ICON));ip.rightMargin=dp(Theme.SPACE_16);r.addView(i,ip);}
         LinearLayout copy=col();TextView t=type(title,Theme.T_BODY);t.setTypeface(Theme.MEDIUM);t.setMaxLines(2);t.setEllipsize(android.text.TextUtils.TruncateAt.END);copy.addView(t);
-        if(subtitle!=null&&!subtitle.isEmpty()){TextView s=type(subtitle,Theme.T_CAPTION);s.setTextColor(Theme.INK_3);LinearLayout.LayoutParams sp=lp();sp.topMargin=dp(2);copy.addView(s,sp);}
+        if(subtitle!=null&&!subtitle.isEmpty()){TextView s=Theme.tnum(type(subtitle,Theme.T_CAPTION));s.setTextColor(Theme.INK_2);LinearLayout.LayoutParams sp=lp();sp.topMargin=dp(2);copy.addView(s,sp);}
         r.addView(copy,weight());
-        if(trailing!=null&&!trailing.isEmpty()){TextView tr=type(trailing,Theme.T_CALLOUT);tr.setTextColor(Theme.INK_3);LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(-2,-2);tp.leftMargin=dp(Theme.SPACE_12);r.addView(tr,tp);}
+        if(trailing!=null&&!trailing.isEmpty()){TextView tr=Theme.tnum(type(trailing,Theme.T_CALLOUT));tr.setTextColor(Theme.INK_2);tr.setMaxLines(1);LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(-2,-2);tp.leftMargin=dp(Theme.SPACE_12);r.addView(tr,tp);}
         if(chevron){ImageView c=icon(R.drawable.ic_chevron_right,Theme.INK_3);LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(dp(Theme.ICON_SMALL),dp(Theme.ICON_SMALL));cp.leftMargin=dp(Theme.SPACE_4);r.addView(c,cp);}
         if(click!=null){r.setClickable(true);r.setFocusable(true);r.setOnClickListener(click);Theme.applyRipple(r,null,Theme.RIPPLE_LIGHT);Motion.press(r,.985f);}
         group.addView(r,lp());return r;
@@ -201,10 +213,10 @@ final class WordUi {
         if(hasDetail){
             int st=label.length()+1;
             text.setSpan(new AbsoluteSizeSpan(Theme.CAPTION_SIZE,true),st,text.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            text.setSpan(new ForegroundColorSpan(Theme.INK_3),st,text.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            text.setSpan(new ForegroundColorSpan(Theme.INK_2),st,text.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         }
         s.setText(text);s.setTextSize(Theme.BODY_SIZE);s.setTextColor(Theme.INK);s.setTypeface(Theme.REGULAR);s.setLineSpacing(dp(2),1f);
-        s.setMinHeight(dp(Theme.ROW_HEIGHT));s.setPadding(dp(Theme.ROW_PAD),dp(Theme.SPACE_12),dp(Theme.ROW_PAD),dp(Theme.SPACE_12));
+        s.setMinHeight(dp(Theme.ROW_HEIGHT));s.setMinimumHeight(dp(Theme.ROW_HEIGHT));s.setPadding(dp(Theme.ROW_PAD),dp(Theme.SPACE_12),dp(Theme.ROW_PAD),dp(Theme.SPACE_12));
         s.setSwitchPadding(dp(Theme.SPACE_16));s.setChecked(checked);
         Theme.applyRipple(s,null,Theme.RIPPLE_LIGHT);
         s.setOnCheckedChangeListener((b,on)->Feedback.tick(b));
@@ -227,7 +239,7 @@ final class WordUi {
         if(hasDetail){
             SpannableString text=new SpannableString(label+"\n"+detail);int st=label.length()+1;
             text.setSpan(new AbsoluteSizeSpan(Theme.CAPTION_SIZE,true),st,text.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            text.setSpan(new ForegroundColorSpan(Theme.INK_3),st,text.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            text.setSpan(new ForegroundColorSpan(Theme.INK_2),st,text.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             r.setText(text);r.setLineSpacing(dp(2),1f);
         }else r.setText(label);
         r.setTextSize(16);
@@ -314,7 +326,7 @@ final class WordUi {
     Button textButton(String title,View.OnClickListener action){
         Button b=new Btn(a);
         b.setText(title);b.setAllCaps(false);b.setTextSize(Theme.BODY_SIZE);b.setTextColor(Theme.PRIMARY);b.setTypeface(Theme.MEDIUM);
-        b.setMinHeight(dp(44));b.setMinimumHeight(dp(44));b.setMinWidth(0);b.setMinimumWidth(0);
+        b.setMinHeight(dp(Theme.TOUCH));b.setMinimumHeight(dp(Theme.TOUCH));b.setMinWidth(0);b.setMinimumWidth(0);
         b.setPadding(dp(Theme.SPACE_12),0,dp(Theme.SPACE_12),0);
         b.setBackground(Theme.shape(a,Color.TRANSPARENT,Theme.RADIUS_CHIP));Theme.applyRipple(b,b.getBackground(),Theme.RIPPLE_ACCENT);
         b.setStateListAnimator(null);b.setElevation(0);
@@ -337,6 +349,45 @@ final class WordUi {
         Theme.applyRipple(b,Theme.shape(a,Theme.SUNK,Theme.BUTTON_SMALL/2f),Theme.RIPPLE_LIGHT);
         if(icon!=0)setIcon(b,icon,Theme.INK_2,16);
         return b;
+    }
+    /**
+     * Compact 36dp visual tonal pill with a full 48dp touch height (via vertical background inset).
+     * Use WRAP_CONTENT height in layout params so the 48dp touch target stays intact.
+     */
+    Button actionPill(String title,int icon,View.OnClickListener action){
+        Button b=pill(title,icon,action);
+        b.setMinHeight(dp(Theme.TOUCH));b.setMinimumHeight(dp(Theme.TOUCH));
+        int inset=dp((Theme.TOUCH-Theme.BUTTON_SMALL)/2f);
+        Theme.applyInsetRipple(b,Theme.shape(a,Theme.PRIMARY_SOFT,Theme.BUTTON_SMALL/2f),Theme.RIPPLE_ACCENT,0,inset);
+        return b;
+    }
+    /** Compact 36dp visual neutral pill with a full 48dp touch height (via vertical background inset). */
+    Button quietActionPill(String title,int icon,View.OnClickListener action){
+        Button b=quietPill(title,icon,action);
+        b.setMinHeight(dp(Theme.TOUCH));b.setMinimumHeight(dp(Theme.TOUCH));
+        int inset=dp((Theme.TOUCH-Theme.BUTTON_SMALL)/2f);
+        Theme.applyInsetRipple(b,Theme.shape(a,Theme.SUNK,Theme.BUTTON_SMALL/2f),Theme.RIPPLE_LIGHT,0,inset);
+        return b;
+    }
+
+    /**
+     * Interactive filter chip with a full 48dp touch height and sleek 34dp visual pill (7dp vertical
+     * background inset), preventing sub-48dp hit targets in horizontal filter bars.
+     */
+    TextView touchChip(String value,boolean selected,int fill,int fg,int strokeColor){
+        TextView t=Theme.tnum(type(value,Theme.T_CAPTION));
+        t.setTextColor(fg);
+        t.setTypeface(Theme.MEDIUM);
+        t.setGravity(Gravity.CENTER);
+        t.setMinHeight(dp(Theme.TOUCH));
+        t.setMinimumHeight(dp(Theme.TOUCH));
+        t.setPadding(dp(12),0,dp(12),0);
+        t.setClickable(true);
+        t.setFocusable(true);
+        Drawable bg=strokeColor!=0?Theme.shape(a,fill,Theme.RADIUS_CHIP,strokeColor,1):Theme.shape(a,fill,Theme.RADIUS_CHIP);
+        Theme.applyInsetRipple(t,bg,selected?Theme.RIPPLE_DARK:Theme.RIPPLE_LIGHT,0,dp(7));
+        Motion.press(t,.95f);
+        return t;
     }
 
     private Button styled(String title,int fill,int fg,int ripple,int icon,View.OnClickListener action){
@@ -598,17 +649,17 @@ final class WordUi {
 
     /** Status chip: compact, quiet label (e.g. “第 2 轮”, “已到期”). */
     TextView chip(String value,int fill,int fg){
-        TextView t=type(value,Theme.T_CAPTION);t.setTextColor(fg);t.setTypeface(Theme.MEDIUM);
+        TextView t=Theme.tnum(type(value,Theme.T_CAPTION));t.setTextColor(fg);t.setTypeface(Theme.MEDIUM);
         t.setPadding(dp(Theme.SPACE_8),dp(3),dp(Theme.SPACE_8),dp(3));t.setBackground(Theme.shape(a,fill,Theme.RADIUS_CHIP));return t;
     }
 
     /** Inline banner for state the user should act on (warning) or know about (info). */
     LinearLayout banner(int icon,String message,boolean warning,View.OnClickListener click){
-        LinearLayout b=row();b.setPadding(dp(Theme.SPACE_16),dp(Theme.SPACE_12),dp(Theme.SPACE_12),dp(Theme.SPACE_12));
+        LinearLayout b=row();b.setMinimumHeight(dp(Theme.TOUCH));b.setPadding(dp(Theme.SPACE_16),dp(Theme.SPACE_12),dp(Theme.SPACE_12),dp(Theme.SPACE_12));
         int fill=warning?Theme.WARN_SOFT:Theme.PRIMARY_SOFT,fg=warning?Theme.WARN:Theme.PRIMARY;
         b.setBackground(Theme.shape(a,fill,Theme.RADIUS_GROUP));
         if(icon!=0){ImageView i=icon(icon,fg);LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(dp(Theme.ICON_SMALL),dp(Theme.ICON_SMALL));ip.rightMargin=dp(Theme.SPACE_12);b.addView(i,ip);}
-        TextView t=type(message,Theme.T_CALLOUT);t.setTextColor(fg);b.addView(t,weight());
+        TextView t=Theme.tnum(type(message,Theme.T_CALLOUT));t.setTextColor(fg);b.addView(t,weight());
         if(click!=null){ImageView c=icon(R.drawable.ic_chevron_right,fg);b.addView(c,new LinearLayout.LayoutParams(dp(Theme.ICON_SMALL),dp(Theme.ICON_SMALL)));b.setClickable(true);b.setOnClickListener(click);Theme.applyRipple(b,b.getBackground(),Theme.alpha(fg,.14f));Motion.press(b,.985f);}
         return b;
     }
@@ -619,7 +670,7 @@ final class WordUi {
         box.setBackground(Theme.shape(a,Theme.SURFACE,Theme.RADIUS_CARD));
         if(icon!=0){FrameLayout halo=new FrameLayout(a);halo.setBackground(Theme.oval(Theme.PRIMARY_SOFT));ImageView i=icon(icon,Theme.PRIMARY);FrameLayout.LayoutParams ip=new FrameLayout.LayoutParams(dp(24),dp(24),Gravity.CENTER);halo.addView(i,ip);box.addView(halo,new LinearLayout.LayoutParams(dp(52),dp(52)));gap(box,Theme.SPACE_16);}
         TextView h=type(title,Theme.T_HEADLINE);h.setGravity(Gravity.CENTER);box.addView(h);gap(box,Theme.SPACE_6);
-        TextView d=type(detail,Theme.T_CALLOUT);d.setGravity(Gravity.CENTER);d.setTextColor(Theme.INK_3);box.addView(d);
+        TextView d=type(detail,Theme.T_CALLOUT);d.setGravity(Gravity.CENTER);d.setTextColor(Theme.INK_2);box.addView(d);
         if(action!=null){
             gap(box,Theme.SPACE_16);
             Button btn=pill(action,0,run);
@@ -644,6 +695,7 @@ final class WordUi {
         if(safeTotal<=StageDots.MAX_DOTS)return new StageDots(a,safeTotal,safeDone,alert);
         LinearLayout bar=row();
         ProgressLine line=new ProgressLine(a);
+        line.setMinimumWidth(dp(48));
         if(alert)line.color(Theme.DANGER);
         line.set(safeDone/(float)safeTotal,false);
         bar.addView(line,new LinearLayout.LayoutParams(0,-2,1));
@@ -651,11 +703,39 @@ final class WordUi {
         TextView count=Theme.tnum(type(label,Theme.T_CAPTION));
         count.setTextColor(alert?Theme.DANGER:Theme.INK_2);
         count.setTypeface(Theme.MEDIUM);
+        count.setSingleLine(true);
         LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-2,-2);
         cp.leftMargin=dp(Theme.SPACE_12);
         bar.addView(count,cp);
         bar.setContentDescription("进度 "+safeDone+" / "+safeTotal);
         return bar;
+    }
+
+    /**
+     * Canonical relative time copy shared across Home, Calendar, Plans and task Sheets:
+     * 今天 22:00 · 明天 08:00 · 后天 09:00 · 昨天 21:00 · 周五 09:00 · 11月20日 · 2027年1月3日.
+     */
+    static String relativeTime(long time){
+        java.util.Calendar todayCal=java.util.Calendar.getInstance();
+        todayCal.set(java.util.Calendar.HOUR_OF_DAY,0);todayCal.set(java.util.Calendar.MINUTE,0);
+        todayCal.set(java.util.Calendar.SECOND,0);todayCal.set(java.util.Calendar.MILLISECOND,0);
+        java.util.Calendar targetCal=java.util.Calendar.getInstance();
+        targetCal.setTimeInMillis(time);
+        java.util.Calendar targetDay=(java.util.Calendar)targetCal.clone();
+        targetDay.set(java.util.Calendar.HOUR_OF_DAY,0);targetDay.set(java.util.Calendar.MINUTE,0);
+        targetDay.set(java.util.Calendar.SECOND,0);targetDay.set(java.util.Calendar.MILLISECOND,0);
+        long diff=Math.round((targetDay.getTimeInMillis()-todayCal.getTimeInMillis())/86400000.0);
+        String hm=new java.text.SimpleDateFormat("HH:mm",java.util.Locale.CHINA).format(new java.util.Date(time));
+        if(diff==0)return "今天 "+hm;
+        if(diff==1)return "明天 "+hm;
+        if(diff==2)return "后天 "+hm;
+        if(diff==-1)return "昨天 "+hm;
+        if(diff>2&&diff<7){
+            String[] weekdays={"周日","周一","周二","周三","周四","周五","周六"};
+            return weekdays[targetCal.get(java.util.Calendar.DAY_OF_WEEK)-1]+" "+hm;
+        }
+        String pat=todayCal.get(java.util.Calendar.YEAR)==targetCal.get(java.util.Calendar.YEAR)?"M月d日":"yyyy年M月d日";
+        return new java.text.SimpleDateFormat(pat,java.util.Locale.CHINA).format(new java.util.Date(time));
     }
 
     // ── Fields ────────────────────────────────────────────────────────────────

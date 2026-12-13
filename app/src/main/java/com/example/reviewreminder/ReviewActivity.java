@@ -218,7 +218,7 @@ public final class ReviewActivity extends ScreenActivity {
             ui.bar.addView(speakTop,ui.bar.getChildCount()-1,new LinearLayout.LayoutParams(ui.dp(Theme.TOUCH),ui.dp(Theme.TOUCH)));
         }
 
-        ui.body.setPadding(ui.dp(Theme.PAGE_PAD),ui.dp(Theme.SPACE_2),ui.dp(Theme.PAGE_PAD),ui.dp(Theme.SPACE_20));
+        ui.body.setPadding(ui.dp(Theme.PAGE_PAD),ui.dp(Theme.SPACE_2),ui.dp(Theme.PAGE_PAD),ui.dp(Theme.SPACE_24));
         ui.pin(); // Explicitly hide footer for full-screen immersive card.
 
         progress=new ProgressLine(this);
@@ -235,7 +235,7 @@ public final class ReviewActivity extends ScreenActivity {
         };
         deck.setClipChildren(false);
         LinearLayout.LayoutParams dp=new LinearLayout.LayoutParams(-1,0,1);
-        dp.topMargin=ui.dp(Theme.SPACE_16);
+        dp.topMargin=ui.dp(Theme.SPACE_20);
         ui.body.addView(deck,dp);
 
         forgetCue=ui.type("↓ 下滑标记忘记",Theme.T_CALLOUT);
@@ -348,9 +348,10 @@ public final class ReviewActivity extends ScreenActivity {
     private View buildCard(JSONObject word,boolean zh){
         LinearLayout card=ui.col();
         card.setGravity(Gravity.CENTER_HORIZONTAL);
-        card.setMinimumHeight(ui.dp(420));
+        int viewportH=getResources().getDisplayMetrics().heightPixels;
+        card.setMinimumHeight(Math.min(ui.dp(420),Math.max(ui.dp(220),(int)(viewportH*0.58f))));
         card.setPadding(ui.dp(Theme.SPACE_24),ui.dp(Theme.SPACE_24),ui.dp(Theme.SPACE_24),ui.dp(Theme.SPACE_24));
-        card.setBackground(Theme.shape(this,Theme.SURFACE,24));
+        card.setBackground(Theme.shape(this,Theme.SURFACE,Theme.RADIUS_CARD));
 
         if(session.attemptsForCurrent()>0){
             TextView retryTag=ui.type("再看一次",Theme.T_OVERLINE);
@@ -362,18 +363,19 @@ public final class ReviewActivity extends ScreenActivity {
         content.setGravity(Gravity.CENTER);
         content.setPadding(0,ui.dp(Theme.SPACE_16),0,ui.dp(Theme.SPACE_16));
 
-        String frontText=zh?word.optString("chinese"):word.optString("english");
+        String frontText=zh?word.optString("chinese",""):word.optString("english","");
+        boolean frontEmpty=zh&&frontText.trim().isEmpty();
         TextView front=new TextView(this);
-        front.setText(frontText);
+        front.setText(frontEmpty?"暂无中文释义（长按可补充）":frontText);
         front.setGravity(Gravity.CENTER);
-        front.setTextColor(Theme.INK);
+        front.setTextColor(frontEmpty?Theme.INK_2:Theme.INK);
         if(zh){
             front.setTypeface(Theme.MEDIUM);
-            front.setTextSize(frontText.length()>18?22:26);
+            front.setTextSize(frontEmpty?Theme.HEADLINE_SIZE:(frontText.length()>30?20:frontText.length()>18?22:26));
             front.setLineSpacing(0,1.3f);
         }else{
             front.setTypeface(Theme.SERIF);
-            front.setTextSize(headwordSize(frontText,40));
+            front.setTextSize(Theme.headwordSize(frontText,40));
             front.setLetterSpacing(-0.01f);
             front.setLineSpacing(0,1.1f);
         }
@@ -386,18 +388,19 @@ public final class ReviewActivity extends ScreenActivity {
         hp.bottomMargin=ui.dp(Theme.SPACE_24);
         content.addView(hairline,hp);
 
-        String backText=zh?word.optString("english"):word.optString("chinese","");
+        String backText=zh?word.optString("english",""):word.optString("chinese","");
+        boolean backEmpty=!zh&&backText.trim().isEmpty();
         back=new TextView(this);
-        back.setText(backText);
+        back.setText(backEmpty?"暂无中文释义（长按可补充）":backText);
         back.setGravity(Gravity.CENTER);
-        back.setTextColor(Theme.INK);
+        back.setTextColor(backEmpty?Theme.INK_2:Theme.INK);
         if(zh){
             back.setTypeface(Theme.SERIF);
-            back.setTextSize(headwordSize(backText,32));
+            back.setTextSize(Theme.headwordSize(backText,32));
             back.setLineSpacing(0,1.1f);
         }else{
             back.setTypeface(Theme.REGULAR);
-            back.setTextSize(21);
+            back.setTextSize(backEmpty?Theme.HEADLINE_SIZE:21);
             back.setLineSpacing(0,1.35f);
         }
         content.addView(back,WordUi.lp());
@@ -526,7 +529,7 @@ public final class ReviewActivity extends ScreenActivity {
             card.setScaleX(1);
             card.setScaleY(1);
             if(changing||currentWord==null||!card.isAttachedToWindow())return;
-            if(Store.prefs(this).getBoolean("haptic",true))card.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+            Feedback.longPress(card);
             edit(currentWord);
         };
 
@@ -606,7 +609,9 @@ public final class ReviewActivity extends ScreenActivity {
                 float dx=event.getRawX()-down[0];
                 float dy=event.getRawY()-down[1];
                 if(Math.hypot(dx,dy)>slop)card.removeCallbacks(longPress);
-                if(!dragging[0]&&!held[0]&&!changing&&dy>slop*1.2f&&dy>Math.abs(dx)*1.2f){
+                // Only engage swipe-down forget when the host ScrollView is at top; scrolled long cards scroll back up first.
+                boolean atScrollTop=ui.scroll==null||ui.scroll.getScrollY()<=0;
+                if(!dragging[0]&&!held[0]&&!changing&&atScrollTop&&dy>slop*1.2f&&dy>Math.abs(dx)*1.2f){
                     dragging[0]=true;
                     view.setPressed(false);
                     Feedback.releasePress(view);
@@ -718,14 +723,6 @@ public final class ReviewActivity extends ScreenActivity {
         }
     }
 
-    /** Long headwords step down so they keep to one or two calm lines. */
-    private static int headwordSize(String value,int base){
-        int n=value==null?0:value.length();
-        if(n>22)return base-12;
-        if(n>13)return base-6;
-        return base;
-    }
-
     private void revealAnswer(View source){
         if(revealed||changing)return;
         interaction.reveal(source);
@@ -828,6 +825,13 @@ public final class ReviewActivity extends ScreenActivity {
     private void edit(JSONObject word){
         LinearLayout form=ui.col();
         EditText en=formField(form,"英文","",word.optString("english"));
+        TextView enErr=WordUi.fieldErrorView(this);
+        form.addView(enErr,WordUi.lp());
+        en.addTextChangedListener(new android.text.TextWatcher(){
+            public void beforeTextChanged(CharSequence s,int st,int c,int a){}
+            public void onTextChanged(CharSequence s,int st,int b,int c){if(enErr.getVisibility()==View.VISIBLE&&s.toString().trim().length()>0)WordUi.setFieldError(en,enErr,null,false);}
+            public void afterTextChanged(android.text.Editable e){}
+        });
         EditText zh=formField(form,"中文","",word.optString("chinese"));
         EditText cat=formField(form,"所属类别","可留空，如“优秀的”相关",word.optString("category"));
         cat.setSingleLine(true);
@@ -867,7 +871,7 @@ public final class ReviewActivity extends ScreenActivity {
             .secondary("取消",null)
             .primaryIf("保存",()->{
                 if(en.getText().toString().trim().isEmpty()){
-                    en.setError("英文不能为空");
+                    WordUi.setFieldError(en,enErr,"英文不能为空",true);
                     en.requestFocus();
                     return false;
                 }
@@ -954,7 +958,7 @@ public final class ReviewActivity extends ScreenActivity {
         TextView title=ui.type(practice?"这次练习结束了":"本轮已看完",Theme.T_TITLE);
         title.setGravity(Gravity.CENTER);
         hero.addView(title,ui.lpMargin(Theme.SPACE_20,0));
-        TextView sentenceLine=ui.type("共 "+words.length()+" 个单词，标记“忘记” "+session.repeats()+" 次",Theme.T_CALLOUT);
+        TextView sentenceLine=Theme.tnum(ui.type("共 "+words.length()+" 个单词，标记“忘记” "+session.repeats()+" 次",Theme.T_CALLOUT));
         sentenceLine.setGravity(Gravity.CENTER);
         hero.addView(sentenceLine,ui.lpMargin(Theme.SPACE_8,0));
         body.addView(hero,WordUi.lp());
@@ -971,7 +975,7 @@ public final class ReviewActivity extends ScreenActivity {
         String avg=String.format(Locale.CHINA,"%.1f",Mastery.average(words));
         SpannableString avgText=new SpannableString(avg+"/5");
         avgText.setSpan(new AbsoluteSizeSpan(Theme.BODY_SIZE,true),avg.length(),avgText.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        avgText.setSpan(new ForegroundColorSpan(Theme.INK_3),avg.length(),avgText.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        avgText.setSpan(new ForegroundColorSpan(Theme.INK_2),avg.length(),avgText.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         average.setText(avgText);
         body.addView(stats,ui.lpMargin(Theme.SPACE_32,0));
         Motion.count(wordCount,words.length(),"");
@@ -979,7 +983,8 @@ public final class ReviewActivity extends ScreenActivity {
 
         String hint=summaryHint(task,eligible);
         if(hint!=null){
-            TextView note=ui.type(hint,Theme.T_CAPTION);
+            TextView note=Theme.tnum(ui.type(hint,Theme.T_CAPTION));
+            note.setTextColor(Theme.INK_2);
             note.setGravity(Gravity.CENTER);
             note.setPadding(ui.dp(Theme.SPACE_12),0,ui.dp(Theme.SPACE_12),0);
             body.addView(note,ui.lpMargin(Theme.SPACE_16,0));
@@ -1040,35 +1045,16 @@ public final class ReviewActivity extends ScreenActivity {
         }
     }
 
-    private static String when(long at){
-        Calendar today=Calendar.getInstance();
-        clearTime(today);
-        Calendar day=Calendar.getInstance();
-        day.setTimeInMillis(at);
-        clearTime(day);
-        long days=Math.round((day.getTimeInMillis()-today.getTimeInMillis())/86400000.0);
-        String time=new SimpleDateFormat("HH:mm",Locale.CHINA).format(new Date(at));
-        if(days<=0)return "今天 "+time;
-        if(days==1)return "明天 "+time;
-        if(days==2)return "后天 "+time;
-        return new SimpleDateFormat("M月d日 HH:mm",Locale.CHINA).format(new Date(at));
-    }
-
-    private static void clearTime(Calendar c){
-        c.set(Calendar.HOUR_OF_DAY,0);
-        c.set(Calendar.MINUTE,0);
-        c.set(Calendar.SECOND,0);
-        c.set(Calendar.MILLISECOND,0);
-    }
+    private static String when(long at){return WordUi.relativeTime(at);}
 
     private TextView statColumn(LinearLayout parent,String label){
         LinearLayout column=ui.col();
         column.setGravity(Gravity.CENTER_HORIZONTAL);
-        TextView value=ui.type("0",Theme.T_TITLE);
-        value.setFontFeatureSettings("tnum");
+        TextView value=Theme.tnum(ui.type("0",Theme.T_TITLE));
         value.setGravity(Gravity.CENTER);
         column.addView(value,WordUi.lp());
         TextView caption=ui.type(label,Theme.T_CAPTION);
+        caption.setTextColor(Theme.INK_2);
         caption.setGravity(Gravity.CENTER);
         column.addView(caption,ui.lpMargin(Theme.SPACE_4,0));
         parent.addView(column,WordUi.weight());
@@ -1110,7 +1096,7 @@ public final class ReviewActivity extends ScreenActivity {
 
     private void aiSummary(){
         if(aiBusy)return;
-        if(!AiSettings.ready(this)){ui.toast(AiSettings.notReadyMessage(this));return;}
+        if(!AiSettings.ready(this)){ui.error(AiSettings.notReadyMessage(this));return;}
         JSONObject payload;
         try{
             JSONArray weak=new JSONArray();

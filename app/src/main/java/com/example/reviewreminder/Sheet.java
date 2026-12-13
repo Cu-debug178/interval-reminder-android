@@ -105,6 +105,7 @@ final class Sheet {
             w.setStatusBarColor(Color.TRANSPARENT);
             if(android.os.Build.VERSION.SDK_INT>=26)w.setNavigationBarColor(Theme.SURFACE);
             w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|(android.os.Build.VERSION.SDK_INT>=26?0x10:0));
+            if(android.os.Build.VERSION.SDK_INT>=29)w.getDecorView().setForceDarkAllowed(false);
         }
     }
 
@@ -401,7 +402,7 @@ final class Sheet {
         int fg=danger?Theme.DANGER:Theme.INK;
         if(icon!=0){ImageView i=new ImageView(a);i.setImageResource(icon);i.setImageTintList(android.content.res.ColorStateList.valueOf(danger?Theme.DANGER:Theme.INK_2));LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(dp(22),dp(22));ip.rightMargin=dp(16);r.addView(i,ip);}
         LinearLayout copy=col();TextView t=new TextView(a);t.setText(label);Theme.style(t,Theme.T_BODY);t.setTextSize(16);t.setTextColor(fg);copy.addView(t);
-        if(detail!=null&&!detail.isEmpty()){TextView d=new TextView(a);d.setText(detail);Theme.style(d,Theme.T_CAPTION);copy.addView(d);}
+        if(detail!=null&&!detail.isEmpty()){TextView d=new TextView(a);d.setText(detail);Theme.style(d,Theme.T_CAPTION);d.setTextColor(Theme.INK_2);copy.addView(d);}
         r.addView(copy,new LinearLayout.LayoutParams(0,-2,1));
         if(checked){ImageView c=new ImageView(a);c.setImageResource(R.drawable.ic_check);c.setImageTintList(android.content.res.ColorStateList.valueOf(Theme.PRIMARY));r.addView(c,new LinearLayout.LayoutParams(dp(20),dp(20)));t.setTextColor(Theme.PRIMARY);t.setTypeface(Theme.MEDIUM);}
         r.setClickable(true);r.setFocusable(true);
@@ -432,7 +433,7 @@ final class Sheet {
     Button secondaryButton(){return secondary;}
 
     private Button addButton(String label,int fill,int fg,int ripple,Check check,boolean isPrimary){
-        WordUi.Btn b=new WordUi.Btn(a);b.setText(label);b.setAllCaps(false);b.setTextSize(16);b.setTypeface(Theme.MEDIUM);b.setTextColor(fg);b.setGravity(Gravity.CENTER);b.setMaxLines(1);
+        WordUi.Btn b=new WordUi.Btn(a);b.setText(label);b.setAllCaps(false);b.setTextSize(16);b.setTypeface(Theme.MEDIUM);b.setTextColor(fg);b.setGravity(Gravity.CENTER);b.setMaxLines(1);b.setEllipsize(android.text.TextUtils.TruncateAt.END);
         b.setMinHeight(dp(Theme.BUTTON_HEIGHT));b.setMinimumHeight(dp(Theme.BUTTON_HEIGHT));b.setMinWidth(0);b.setMinimumWidth(0);b.setPadding(dp(12),0,dp(12),0);b.setStateListAnimator(null);b.setElevation(0);
         Theme.applyRipple(b,Theme.shape(a,fill,Theme.RADIUS_BUTTON),ripple);
         b.setOnClickListener(v->{if(check==null||check.ok())dialog.dismiss();});

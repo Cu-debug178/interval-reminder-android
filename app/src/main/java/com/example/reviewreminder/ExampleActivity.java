@@ -146,9 +146,10 @@ public final class ExampleActivity extends ScreenActivity {
         // The word, set like a dictionary entry.
         LinearLayout card = ui.card();
         card.setPadding(ui.dp(Theme.SPACE_24), ui.dp(Theme.SPACE_24), ui.dp(Theme.SPACE_24), ui.dp(Theme.SPACE_24));
-        TextView english = ui.type(word.optString("english"), Theme.T_DISPLAY);
+        String headword = word.optString("english");
+        TextView english = ui.type(headword, Theme.T_DISPLAY);
         english.setTypeface(Theme.SERIF);
-        english.setTextSize(32);
+        english.setTextSize(Theme.headwordSize(headword, 32));
         english.setLetterSpacing(0);
         card.addView(english, WordUi.lp());
         String chinese = word.optString("chinese");
@@ -356,6 +357,7 @@ public final class ExampleActivity extends ScreenActivity {
         number.setGravity(Gravity.CENTER);
         column.addView(number, WordUi.lp());
         TextView caption = ui.type(label, Theme.T_CAPTION);
+        caption.setTextColor(Theme.INK_2);
         caption.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams cp = WordUi.lp();
         cp.topMargin = ui.dp(Theme.SPACE_4);
