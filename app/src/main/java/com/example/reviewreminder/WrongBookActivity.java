@@ -353,7 +353,7 @@ public final class WrongBookActivity extends ScreenActivity {
         Sheet sheet=new Sheet(this).title(word.optString("english"));
         if(sheet.titleView()!=null){
             sheet.titleView().setTypeface(Theme.SERIF);
-            sheet.titleView().setTextSize(22);
+            sheet.titleView().setTextSize(Theme.headwordSize(word.optString("english"),Theme.TITLE_SIZE));
         }
         String meaning=word.optString("chinese");
         String detail=WrongBook.status(state)+" · 错误 "+state.optInt("wrongCount",0)+" 次 · "+Mastery.label(Mastery.level(word));
@@ -391,7 +391,7 @@ public final class WrongBookActivity extends ScreenActivity {
                 if(a==null)continue;
                 String type=a.optString("type");
                 String label="independent".equals(type)?"独立拼写正确":"assisted".equals(type)?"提示/跳过（不计掌握）":"拼写错误/标记忘记";
-                int color="independent".equals(type)?Theme.PRIMARY:"assisted".equals(type)?Theme.WARN:Theme.DANGER;
+                int color="independent".equals(type)?Theme.ACCENT_TEXT:"assisted".equals(type)?Theme.WARN:Theme.DANGER;
                 LinearLayout row=ui.row();
                 row.setPadding(0,dp(6),0,dp(6));
                 TextView l=ui.type(label,Theme.T_CALLOUT);
@@ -612,7 +612,6 @@ public final class WrongBookActivity extends ScreenActivity {
                     if(!title.isEmpty()){
                         TextView t=ui.type(title,Theme.T_HEADLINE);
                         t.setTypeface(Theme.SERIF_ITALIC);
-                        t.setTextSize(18);
                         content.addView(t,WordUi.lp());
                     }
                     TextView text=ui.type(json.optString("text").trim(),Theme.T_BODY);

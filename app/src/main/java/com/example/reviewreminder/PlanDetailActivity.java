@@ -89,7 +89,7 @@ public final class PlanDetailActivity extends ScreenActivity {
         LinearLayout hero=ui.card();
         LinearLayout topRow=ui.row();
         topRow.addView(ui.chip(st,"进行中".equals(st)?Theme.PRIMARY_SOFT:"未开始".equals(st)?Theme.WARN_SOFT:Theme.SUNK,
-            "进行中".equals(st)?Theme.PRIMARY:"未开始".equals(st)?Theme.WARN:Theme.INK_2));
+            "进行中".equals(st)?Theme.ACCENT_TEXT:"未开始".equals(st)?Theme.WARN:Theme.INK_2));
         TextView created=Theme.tnum(ui.type("创建于 "+date(task.optLong("created")),Theme.T_CAPTION));
         created.setTextColor(Theme.INK_2);
         LinearLayout.LayoutParams crLp=new LinearLayout.LayoutParams(-2,-2);
@@ -325,7 +325,7 @@ public final class PlanDetailActivity extends ScreenActivity {
             if(WrongBook.inBook(state)){
                 String stLabel=WrongBook.status(state);
                 boolean mastered="已掌握".equals(stLabel);
-                TextView badge=ui.chip(stLabel,mastered?Theme.PRIMARY_SOFT:Theme.DANGER_SOFT,mastered?Theme.PRIMARY:Theme.DANGER);
+                TextView badge=ui.chip(stLabel,mastered?Theme.PRIMARY_SOFT:Theme.DANGER_SOFT,mastered?Theme.ACCENT_TEXT:Theme.DANGER);
                 LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-2,-2);
                 bp.leftMargin=dp(8);
                 headLine.addView(badge,bp);
@@ -342,14 +342,14 @@ public final class PlanDetailActivity extends ScreenActivity {
             LinearLayout metaRow=ui.row();
             metaRow.addView(new StageDots(this,5,Mastery.level(word),false).ringNext(false));
             if(!cat.isEmpty()&&selectedCategory.isEmpty()){
-                TextView catTag=ui.chip(cat,Theme.PRIMARY_SOFT,Theme.PRIMARY);
+                TextView catTag=ui.chip(cat,Theme.PRIMARY_SOFT,Theme.ACCENT_TEXT);
                 LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(-2,-2);
                 cp.leftMargin=dp(8);
                 metaRow.addView(catTag,cp);
             }
             if(ConnectionImages.exists(this,word.optString("connectionImage"))){
                 TextView imgTag=ui.type(" · 含记忆图",Theme.T_CAPTION);
-                imgTag.setTextColor(Theme.PRIMARY);
+                imgTag.setTextColor(Theme.ACCENT_TEXT);
                 metaRow.addView(imgTag);
             }
             copy.addView(metaRow,ui.lpMargin(6,0));
@@ -516,7 +516,7 @@ public final class PlanDetailActivity extends ScreenActivity {
         LinearLayout chipRow=ui.row();
         for(String key:cats.keySet()){
             if(CAT_UNCATEGORIZED.equals(key))continue;
-            TextView chip=ui.chip(key,Theme.PRIMARY_SOFT,Theme.PRIMARY);
+            TextView chip=ui.chip(key,Theme.PRIMARY_SOFT,Theme.ACCENT_TEXT);
             chip.setPadding(dp(10),dp(5),dp(10),dp(5));
             chip.setClickable(true);chip.setFocusable(true);
             Theme.applyRipple(chip,chip.getBackground(),Theme.RIPPLE_ACCENT);

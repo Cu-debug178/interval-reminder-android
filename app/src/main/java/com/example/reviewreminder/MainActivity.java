@@ -70,9 +70,11 @@ public class MainActivity extends ScreenActivity {
     private View categoryShadow;
     private ScrollView scroll;
     private final LinearLayout[] navItems=new LinearLayout[3];
-    private final View[] navPills=new View[3];
     private final ImageView[] navIcons=new ImageView[3];
     private final TextView[] navLabels=new TextView[3];
+    private View navLens;
+    private Motion.SpringLens navSpring;
+    private int navSlotWidth, navTargetPage;
 
     private int currentPage=0;
     private int settingsCategory=-1;
@@ -105,7 +107,7 @@ public class MainActivity extends ScreenActivity {
     private Sheet setupSheet;
     private LinearLayout setupContainer;
     private ProgressLine setupProgress;
-    private TextView setupStepLabel,setupError;
+    private TextView setupStepLabel,setupError,cardStyleSummary;
     private int setupStep;
     private String setupWindows="";
     private boolean setupRespectWindows;
@@ -147,7 +149,7 @@ public class MainActivity extends ScreenActivity {
         ui=new WordUi(this);
         buildShell();
         WordUi.systemBars(this);
-        Notice.setBottomOffset(this,64);
+        Notice.setBottomOffset(this,92);
         renderPage(b==null);
         if(b==null)Motion.stagger(content);
         lastExactAllowed=Notifications.exactAllowed(this);
@@ -178,10 +180,11 @@ public class MainActivity extends ScreenActivity {
         if(permissionExactStatus!=null)permissionExactStatus.setText(exactStatus());
         if(settingsNotificationStatus!=null)settingsNotificationStatus.setText(notificationShort());
         if(settingsExactStatus!=null)settingsExactStatus.setText(exactShort());
+        if(cardStyleSummary!=null)cardStyleSummary.setText(CardStyleStore.load(this).summary());
         // The first resume follows onCreate's render; re-rendering would only cancel the entrance.
         if(!resumedOnce){resumedOnce=true;return;}
-        // Never rebuild a settings category with edits in progress; the permission page has none.
-        if(root!=null&&(currentPage!=2||settingsCategory<0||settingsCategory==5))renderAtScroll();
+        // Never rebuild a settings category with edits in progress; permission and appearance pages have none.
+        if(root!=null&&(currentPage!=2||settingsCategory<0||settingsCategory==5||settingsCategory==6))renderAtScroll();
     }
 
     @Override protected void onNewIntent(Intent intent){
@@ -207,7 +210,15 @@ public class MainActivity extends ScreenActivity {
         super.onBackPressed();
     }
 
-    @Override protected void onDestroy(){AiClient.cancel(aiJob);interaction.release();super.onDestroy();}
+    @Override protected void onDestroy(){
+        if(navSpring!=null)navSpring.cancel();
+        if(setupSheet!=null){setupSheet.dismiss();setupSheet=null;}
+        if(setupDialog!=null){try{if(setupDialog.isShowing())setupDialog.dismiss();}catch(Exception ignored){}setupDialog=null;}
+        if(permissionDialog!=null){try{if(permissionDialog.isShowing())permissionDialog.dismiss();}catch(Exception ignored){}permissionDialog=null;}
+        AiClient.cancel(aiJob);
+        interaction.release();
+        super.onDestroy();
+    }
 
     // ══ Shell & navigation ════════════════════════════════════════════════════
     private void buildShell(){
@@ -233,32 +244,72 @@ public class MainActivity extends ScreenActivity {
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         content=new WordUi.Column(this);
-        content.setPadding(dp(Theme.PAGE_PAD),dp(Theme.SPACE_12),dp(Theme.PAGE_PAD),dp(Theme.SPACE_40));
+        final int baseBottomPad=dp(120);
+        content.setPadding(dp(Theme.PAGE_PAD),dp(Theme.SPACE_12),dp(Theme.PAGE_PAD),baseBottomPad);
         scroll.addView(content);
         categoryShadow=new View(this);
         categoryShadow.setBackgroundColor(Theme.HAIRLINE);
         categoryShadow.setAlpha(0f);
-        FrameLayout bodyHost=new FrameLayout(this);
-        bodyHost.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
-        bodyHost.addView(categoryShadow,new FrameLayout.LayoutParams(-1,Math.max(1,dp(.75f))));
+
+        // Stage overlays the floating liquid-glass tab capsule above scrolling content.
+        FrameLayout stage=new FrameLayout(this);
+        stage.setClipChildren(false);
+        stage.setClipToPadding(false);
+        stage.addView(scroll,new FrameLayout.LayoutParams(-1,-1));
+        stage.addView(categoryShadow,new FrameLayout.LayoutParams(-1,Math.max(1,dp(.75f))));
         scroll.getViewTreeObserver().addOnScrollChangedListener(()->{
             boolean inCategory=categoryBar!=null&&categoryBar.getVisibility()==View.VISIBLE;
             categoryShadow.setAlpha(inCategory?Math.min(1f,scroll.getScrollY()/(float)dp(12)):0f);
         });
-        root.addView(bodyHost,new LinearLayout.LayoutParams(-1,0,1));
-        root.addView(buildNav(),new LinearLayout.LayoutParams(-1,-2));
+
+        View navCapsule=buildNav();
+        final int baseNavMargin=dp(14);
+        final FrameLayout.LayoutParams navLp=new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT,FrameLayout.LayoutParams.WRAP_CONTENT,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);
+        navLp.setMargins(dp(Theme.PAGE_PAD),0,dp(Theme.PAGE_PAD),baseNavMargin);
+        stage.addView(navCapsule,navLp);
+
+        stage.setOnApplyWindowInsetsListener((v,insets)->{
+            int bottomInset=insets.getSystemWindowInsetBottom();
+            content.setPadding(dp(Theme.PAGE_PAD),dp(Theme.SPACE_12),dp(Theme.PAGE_PAD),baseBottomPad+bottomInset);
+            navLp.bottomMargin=baseNavMargin+bottomInset;
+            navCapsule.setLayoutParams(navLp);
+            return insets;
+        });
+
+        root.addView(stage,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root);
         paintNav(currentPage,false);
     }
 
-    private LinearLayout buildNav(){
-        LinearLayout host=ui.col();
-        host.setBackgroundColor(Theme.BG);
-        View hairline=new View(this);
-        hairline.setBackgroundColor(Theme.HAIRLINE);
-        host.addView(hairline,new LinearLayout.LayoutParams(-1,Math.max(1,dp(.75f))));
+    /**
+     * Apple-style floating single-layer liquid glass navigation capsule:
+     * translucent glass shell + top specular rim + soft elevation shadow, with a single
+     * spring-physics sliding glass lens that stretches with velocity and rebounds organically.
+     */
+    private View buildNav(){
+        GlassNavTrack capsule=new GlassNavTrack(this);
+        int inset=dp(Theme.NAV_INSET);
+        capsule.setPadding(inset,inset,inset,inset);
+        capsule.setClipChildren(false);
+        capsule.setClipToPadding(false);
+        capsule.setBackground(Theme.glassCapsule(
+            this,Theme.GLASS_BG,Theme.GLASS_SHEEN_TOP,Theme.GLASS_BORDER,Theme.GLASS_HIGHLIGHT,Theme.RADIUS_NAV));
+        capsule.setElevation(dp(12));
+        if(android.os.Build.VERSION.SDK_INT>=28){
+            capsule.setOutlineAmbientShadowColor(Theme.GLASS_SHADOW);
+            capsule.setOutlineSpotShadowColor(Theme.GLASS_SHADOW);
+        }
+
+        // Single sliding refractive lens pill inside the same single glass operation layer.
+        navLens=new View(this);
+        navLens.setBackground(Theme.glassCapsule(
+            this,Theme.GLASS_LENS_BG,Theme.GLASS_LENS_SHEEN,Theme.GLASS_LENS_STROKE,Theme.GLASS_HIGHLIGHT,Theme.RADIUS_NAV-Theme.NAV_INSET));
+        navSpring=new Motion.SpringLens(navLens);
+        capsule.addView(navLens,new FrameLayout.LayoutParams(0,dp(54),Gravity.START|Gravity.CENTER_VERTICAL));
+
         LinearLayout bar=ui.row();
-        bar.setPadding(dp(Theme.SPACE_8),dp(Theme.SPACE_6),dp(Theme.SPACE_8),dp(Theme.SPACE_6));
+        bar.setClipChildren(false);
+        bar.setClipToPadding(false);
         for(int i=0;i<3;i++){
             final int page=i;
             LinearLayout item=ui.col();
@@ -266,43 +317,210 @@ public class MainActivity extends ScreenActivity {
             item.setClickable(true);
             item.setFocusable(true);
             item.setContentDescription(NAV_NAMES[i]);
-            FrameLayout iconHost=new FrameLayout(this);
-            View pill=new View(this);
-            pill.setBackground(Theme.shape(this,Theme.PRIMARY_SOFT,15));
-            pill.setAlpha(0);
-            iconHost.addView(pill,new FrameLayout.LayoutParams(dp(56),dp(30),Gravity.CENTER));
+            item.setMinimumHeight(dp(54));
+            item.setPadding(0,dp(6),0,dp(6));
+
             ImageView icon=ui.icon(NAV_ICONS[i],Theme.INK_3);
-            iconHost.addView(icon,new FrameLayout.LayoutParams(dp(Theme.ICON),dp(Theme.ICON),Gravity.CENTER));
-            item.addView(iconHost,new LinearLayout.LayoutParams(dp(56),dp(30)));
+            item.addView(icon,new LinearLayout.LayoutParams(dp(Theme.ICON),dp(Theme.ICON)));
             TextView label=ui.type(NAV_NAMES[i],Theme.T_CAPTION);
             LinearLayout.LayoutParams labelLp=new LinearLayout.LayoutParams(-2,-2);
-            labelLp.topMargin=dp(3);
+            labelLp.topMargin=dp(2);
             item.addView(label,labelLp);
+
+            Theme.applyRipple(item,Theme.shape(this,Color.TRANSPARENT,Theme.RADIUS_NAV-Theme.NAV_INSET),Theme.RIPPLE_LIGHT);
+            item.setOnTouchListener((view,event)->{
+                if(!view.isEnabled())return false;
+                int action=event.getActionMasked();
+                if(action==MotionEvent.ACTION_DOWN){
+                    Feedback.press(view);
+                    Motion.pressDown(view,.95f);
+                    if(page==navTargetPage&&navSpring!=null)navSpring.setPressed(true);
+                }else if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
+                    Feedback.releasePress(view);
+                    Motion.pressUp(view);
+                    if(navSpring!=null)navSpring.setPressed(false);
+                }
+                return false;
+            });
             item.setOnClickListener(v->goPage(page));
-            item.setMinimumHeight(dp(Theme.ROW_HEIGHT));
-            item.setPadding(0,dp(Theme.SPACE_4),0,dp(Theme.SPACE_4));
-            Theme.applyRipple(item,null,Theme.RIPPLE_LIGHT);
-            Motion.press(item,.94f);
-            navItems[i]=item;navPills[i]=pill;navIcons[i]=icon;navLabels[i]=label;
-            bar.addView(item,new LinearLayout.LayoutParams(0,-2,1));
+            navItems[i]=item;navIcons[i]=icon;navLabels[i]=label;
+            bar.addView(item,new LinearLayout.LayoutParams(0,dp(54),1));
         }
-        // Tabs share the content's 600dp reading width on tablets; the hairline stays full width.
-        WordUi.Column col=new WordUi.Column(this);
-        col.setPadding(0,0,0,0);
-        col.addView(bar,WordUi.lp());
-        host.addView(col,WordUi.lp());
-        return host;
+        capsule.attach(bar);
+        capsule.addView(bar,new FrameLayout.LayoutParams(-1,dp(54)));
+        return capsule;
     }
 
-    /** Selected tab: pine icon on a soft pill + medium ink label. The pill eases in via Motion. */
-    private void paintNav(int page,boolean animate){
+    /** Updates icon tints & label weights (also called live while scrubbing across the glass capsule). */
+    private void paintNavLabels(int page){
         for(int i=0;i<3;i++){
             boolean on=i==page;
             navItems[i].setSelected(on);
-            navIcons[i].setImageTintList(ColorStateList.valueOf(on?Theme.PRIMARY:Theme.INK_3));
+            navIcons[i].setImageTintList(ColorStateList.valueOf(on?Theme.ACCENT_TEXT:Theme.INK_3));
             navLabels[i].setTextColor(on?Theme.INK:Theme.INK_3);
             navLabels[i].setTypeface(on?Theme.MEDIUM:Theme.REGULAR);
-            Motion.navPill(navPills[i],on,animate);
+        }
+    }
+
+    /** Selected tab: updates tints and glides the liquid-glass lens via spring physics. */
+    private void paintNav(int page,boolean animate){
+        navTargetPage=page;
+        paintNavLabels(page);
+        if(navSpring!=null&&navSlotWidth>0){
+            navSpring.animateTo(navSlotWidth*page,animate);
+        }
+    }
+
+    /**
+     * Floating glass capsule container: sizes the sliding lens cleanly during onMeasure (zero
+     * post-layout jump) and supports smooth horizontal scrub gestures with velocity handoff.
+     */
+    private final class GlassNavTrack extends FrameLayout {
+        private LinearLayout bar;
+        private final int slop;
+        private int activePointer=MotionEvent.INVALID_POINTER_ID;
+        private float downX,downY,dragStartX;
+        private boolean dragging,multiCanceled;
+        private int hoveredPage;
+        private VelocityTracker tracker;
+
+        GlassNavTrack(Context c){
+            super(c);
+            slop=ViewConfiguration.get(c).getScaledTouchSlop();
+        }
+
+        void attach(LinearLayout bar){this.bar=bar;}
+
+        @Override protected void onMeasure(int wSpec,int hSpec){
+            int maxW=dp(400);
+            if(MeasureSpec.getMode(wSpec)!=MeasureSpec.UNSPECIFIED&&MeasureSpec.getSize(wSpec)>maxW){
+                wSpec=MeasureSpec.makeMeasureSpec(maxW,MeasureSpec.EXACTLY);
+            }
+            super.onMeasure(wSpec,hSpec);
+            if(bar==null||navLens==null)return;
+            int innerW=Math.max(0,getMeasuredWidth()-getPaddingLeft()-getPaddingRight());
+            int slotW=innerW/3;
+            int barH=bar.getMeasuredHeight();
+            if(slotW>0&&barH>0){
+                navLens.measure(MeasureSpec.makeMeasureSpec(slotW,MeasureSpec.EXACTLY),MeasureSpec.makeMeasureSpec(barH,MeasureSpec.EXACTLY));
+                if(slotW!=navSlotWidth){
+                    navSlotWidth=slotW;
+                    if(!dragging&&navSpring!=null)navSpring.snapTo(slotW*navTargetPage);
+                }
+            }
+        }
+
+        @Override public boolean onInterceptTouchEvent(MotionEvent e){
+            int action=e.getActionMasked();
+            if(action==MotionEvent.ACTION_DOWN){
+                activePointer=e.getPointerId(0);
+                downX=e.getX();downY=e.getY();
+                dragging=false;multiCanceled=false;
+                hoveredPage=navTargetPage;
+                resetTracker();
+                tracker=VelocityTracker.obtain();
+                tracker.addMovement(e);
+                return false;
+            }
+            if(action==MotionEvent.ACTION_POINTER_DOWN){
+                multiCanceled=true;
+                return false;
+            }
+            if(action==MotionEvent.ACTION_MOVE&&!multiCanceled&&!changingPage&&navSlotWidth>0){
+                int idx=e.findPointerIndex(activePointer);
+                if(idx<0)return false;
+                if(tracker!=null)tracker.addMovement(e);
+                float dx=e.getX(idx)-downX,dy=e.getY(idx)-downY;
+                if(Math.abs(dx)>slop&&Math.abs(dx)>Math.abs(dy)*1.15f){
+                    dragging=true;
+                    dragStartX=navSpring!=null?navSpring.currentX():navSlotWidth*navTargetPage;
+                    hoveredPage=navTargetPage;
+                    if(getParent()!=null)getParent().requestDisallowInterceptTouchEvent(true);
+                    for(LinearLayout item:navItems)if(item!=null)Motion.pressUp(item);
+                    return true;
+                }
+            }
+            if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
+                resetTracker();
+                activePointer=MotionEvent.INVALID_POINTER_ID;
+            }
+            return false;
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent e){
+            int action=e.getActionMasked();
+            if(action==MotionEvent.ACTION_POINTER_DOWN){
+                cancelDrag();
+                return true;
+            }
+            if(action==MotionEvent.ACTION_MOVE&&dragging&&navSlotWidth>0){
+                int idx=e.findPointerIndex(activePointer);
+                if(idx<0)return true;
+                if(tracker!=null){tracker.addMovement(e);tracker.computeCurrentVelocity(1000);}
+                float vx=tracker!=null?tracker.getXVelocity(activePointer):0f;
+                float raw=dragStartX+(e.getX(idx)-downX);
+                float max=navSlotWidth*2f;
+                float damped;
+                if(raw<0f)damped=-Motion.rubberBand(-raw,dp(14),0.42f);
+                else if(raw>max)damped=max+Motion.rubberBand(raw-max,dp(14),0.42f);
+                else damped=raw;
+                if(navSpring!=null)navSpring.dragTo(damped,vx);
+                int nextHover=Math.max(0,Math.min(2,Math.round(damped/(float)navSlotWidth)));
+                if(nextHover!=hoveredPage){
+                    hoveredPage=nextHover;
+                    paintNavLabels(nextHover);
+                    Feedback.tick(this);
+                }
+                return true;
+            }
+            if(action==MotionEvent.ACTION_UP&&dragging){
+                float vx=0f;
+                if(tracker!=null){tracker.addMovement(e);tracker.computeCurrentVelocity(1000);vx=tracker.getXVelocity(activePointer);}
+                finishDrag(true,vx);
+                return true;
+            }
+            if(action==MotionEvent.ACTION_CANCEL&&dragging){
+                finishDrag(false,0f);
+                return true;
+            }
+            return super.onTouchEvent(e);
+        }
+
+        private void cancelDrag(){
+            if(!dragging)return;
+            finishDrag(false,0f);
+        }
+
+        private void finishDrag(boolean commit,float vx){
+            dragging=false;
+            activePointer=MotionEvent.INVALID_POINTER_ID;
+            resetTracker();
+            int target=commit?hoveredPage:currentPage;
+            if(commit&&target!=currentPage&&!changingPage){
+                if(currentPage==2&&settingsCategory>=0){
+                    if(!commitSettings()){
+                        paintNavLabels(currentPage);
+                        if(navSpring!=null&&navSlotWidth>0)navSpring.flingTo(navSlotWidth*currentPage,vx);
+                        return;
+                    }
+                    settingsCategory=-1;
+                }
+                navigateWithVelocity(target,vx);
+            }else{
+                navTargetPage=currentPage;
+                paintNavLabels(currentPage);
+                if(navSpring!=null&&navSlotWidth>0)navSpring.flingTo(navSlotWidth*currentPage,vx);
+            }
+        }
+
+        private void resetTracker(){
+            if(tracker!=null){tracker.recycle();tracker=null;}
+        }
+
+        @Override protected void onDetachedFromWindow(){
+            resetTracker();
+            if(navSpring!=null)navSpring.cancel();
+            super.onDetachedFromWindow();
         }
     }
 
@@ -324,6 +542,22 @@ public class MainActivity extends ScreenActivity {
         int direction=page>currentPage?1:-1;
         changingPage=true;
         paintNav(page,true);
+        Motion.leave(content,direction,()->{
+            if(isFinishing()||isDestroyed())return;
+            currentPage=page;
+            if(page!=2)settingsCategory=-1;
+            render();
+            Motion.enter(content,direction);
+            changingPage=false;
+        });
+    }
+
+    private void navigateWithVelocity(int page,float velocityXPx){
+        int direction=page>currentPage?1:-1;
+        changingPage=true;
+        navTargetPage=page;
+        paintNavLabels(page);
+        if(navSpring!=null&&navSlotWidth>0)navSpring.flingTo(navSlotWidth*page,velocityXPx);
         Motion.leave(content,direction,()->{
             if(isFinishing()||isDestroyed())return;
             currentPage=page;
@@ -356,6 +590,7 @@ public class MainActivity extends ScreenActivity {
         settingsDraft=null;
         settingsDraftStart=null;
         settingsNotificationStatus=null;
+        cardStyleSummary=null;
         settingsExactStatus=null;
         completedBody=null;
         calendarGrid=null;
@@ -793,7 +1028,7 @@ public class MainActivity extends ScreenActivity {
         else{
             String head="今天 "+dueCount+" 组";
             SpannableString s=new SpannableString(head+(words>0?" · "+words+" 个单词":""));
-            s.setSpan(new ForegroundColorSpan(Theme.PRIMARY),0,head.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            s.setSpan(new ForegroundColorSpan(Theme.ACCENT_TEXT),0,head.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             s.setSpan(new TypefaceSpan("sans-serif-medium"),0,head.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             status=s;
         }
@@ -832,7 +1067,7 @@ public class MainActivity extends ScreenActivity {
         round.setMaxLines(1);
         round.setEllipsize(TextUtils.TruncateAt.END);
         top.addView(round,WordUi.weight());
-        top.addView(ui.chip(dueLabel(due),overdue?Theme.DANGER_SOFT:Theme.PRIMARY_SOFT,overdue?Theme.DANGER:Theme.PRIMARY),margins(-2,-2,Theme.SPACE_8,0,0,0));
+        top.addView(ui.chip(dueLabel(due),overdue?Theme.DANGER_SOFT:Theme.PRIMARY_SOFT,overdue?Theme.DANGER:Theme.ACCENT_TEXT),margins(-2,-2,Theme.SPACE_8,0,0,0));
         card.addView(top,WordUi.lp());
 
         TextView title=ui.type(task.optString("title"),Theme.T_TITLE);
@@ -893,7 +1128,7 @@ public class MainActivity extends ScreenActivity {
         LinearLayout top=ui.row();
         FrameLayout halo=new FrameLayout(this);
         halo.setBackground(Theme.oval(Theme.PRIMARY_SOFT));
-        halo.addView(ui.icon(R.drawable.ic_book_open,Theme.PRIMARY),new FrameLayout.LayoutParams(dp(20),dp(20),Gravity.CENTER));
+        halo.addView(ui.icon(R.drawable.ic_book_open,Theme.ACCENT_TEXT),new FrameLayout.LayoutParams(dp(20),dp(20),Gravity.CENTER));
         top.addView(halo,margins(dp2(40),dp2(40),0,0,Theme.SPACE_12,0));
         LinearLayout copy=ui.col();
         TextView title=ui.type("Lesson 1",Theme.T_HEADLINE);
@@ -915,7 +1150,7 @@ public class MainActivity extends ScreenActivity {
         boolean lessonListed=lessonTask!=null&&!lessonTask.optBoolean("done")&&lessonTask.optLong("due")<shiftDay(dayStart(System.currentTimeMillis()),1);
         if(lessonTask!=null&&wordCount(lessonTask)>0&&!lessonListed){
             long lessonId=lessonTask.optLong("id");
-            actions.addView(ui.pill("任意复习",0,v->openReview(lessonId,true)),margins(-2,dp2(Theme.BUTTON_SMALL),Theme.SPACE_4,0,0,0));
+            actions.addView(ui.actionPill("任意复习",0,v->openReview(lessonId,true)),margins(-2,-2,Theme.SPACE_4,0,0,0));
         }
         card.addView(actions,margins(-1,-2,0,Theme.SPACE_8,0,0));
         content.addView(card,WordUi.lp());
@@ -984,11 +1219,12 @@ public class MainActivity extends ScreenActivity {
             ui.item(group,0,t.optString("title"),"完成于 "+when(at)+" · 共 "+totalRounds(t)+" 轮",null,true,v->details(id));
         }
         if(group.getChildCount()==0){
-            TextView empty=ui.type(done.isEmpty()?"完成全部轮次的任务会显示在这里":"此时间范围没有已完成的任务",Theme.T_CALLOUT);
-            empty.setTextColor(Theme.INK_2);
-            empty.setGravity(Gravity.CENTER);
-            empty.setPadding(0,dp(Theme.SPACE_20),0,dp(Theme.SPACE_20));
-            rows.addView(empty,WordUi.lp());
+            if(done.isEmpty()){
+                rows.addView(ui.empty(R.drawable.ic_circle_check,"还没有已完成的任务","完成全部轮次的任务会显示在这里。",null,null),WordUi.lp());
+            }else{
+                rows.addView(ui.empty(R.drawable.ic_calendar_days,"此时间范围没有已完成的任务","可切换到其他时间段，或在计划书架中查看全部记录。","查看全部计划",
+                    v->Motion.open(this,new Intent(this,PlansActivity.class))),WordUi.lp());
+            }
         }else rows.addView(group,WordUi.lp());
     }
 
@@ -1211,9 +1447,9 @@ public class MainActivity extends ScreenActivity {
             num.setTypeface(Theme.MEDIUM);
         }else if(today){
             GradientDrawable ring=Theme.oval(Color.TRANSPARENT);
-            ring.setStroke(Math.max(1,dp(1.5f)),Theme.PRIMARY);
+            ring.setStroke(Math.max(1,dp(1.5f)),Theme.ACCENT_TEXT);
             num.setBackground(ring);
-            num.setTextColor(Theme.PRIMARY);
+            num.setTextColor(Theme.ACCENT_TEXT);
             num.setTypeface(Theme.MEDIUM);
         }else{
             num.setBackground(null);
@@ -1268,7 +1504,7 @@ public class MainActivity extends ScreenActivity {
         t.setTypeface(Theme.MEDIUM);
         t.setSingleLine(true);
         t.setMinWidth(dp(52));
-        t.setTextColor(plan?Theme.PRIMARY:Theme.INK_2);
+        t.setTextColor(plan?Theme.ACCENT_TEXT:Theme.INK_2);
         row.addView(t,margins(-2,-2,0,0,Theme.SPACE_12,0));
         LinearLayout copy=ui.col();
         TextView name=ui.type(title,Theme.T_BODY);
@@ -1470,7 +1706,7 @@ public class MainActivity extends ScreenActivity {
     }
 
     // ══ 我的: statistics, practice, settings ══════════════════════════════════
-    private String[] settingNames(){return new String[]{"复习计划","复习与拼写","声音与触感","提醒时段","AI","权限管理"};}
+    private String[] settingNames(){return new String[]{"复习计划","复习与拼写","声音与触感","提醒时段","AI","权限管理","外观与主题"};}
 
     private void profilePage(){
         if(settingsCategory>=0){categoryPage();return;}
@@ -1489,8 +1725,8 @@ public class MainActivity extends ScreenActivity {
         ui.section(content,"设置",null);
         LinearLayout settings=ui.group();
         String[] names=settingNames();
-        int[] icons={R.drawable.ic_repeat,R.drawable.ic_spell_check,R.drawable.ic_volume_2,R.drawable.ic_clock,R.drawable.ic_sparkles,R.drawable.ic_shield_check};
-        String[] notes={"默认间隔与自定义轮次","卡片正面、拼写方式","朗读、音效与触感",windowSummary(),aiSummary(),permissionSummary()};
+        int[] icons={R.drawable.ic_repeat,R.drawable.ic_spell_check,R.drawable.ic_volume_2,R.drawable.ic_clock,R.drawable.ic_sparkles,R.drawable.ic_shield_check,R.drawable.ic_settings_2};
+        String[] notes={"默认间隔与自定义轮次","卡片正面、拼写方式","朗读、音效与触感",windowSummary(),aiSummary(),permissionSummary(),AppThemeStore.load(this).summary()};
         for(int i=0;i<names.length;i++){
             final int category=i;
             ui.item(settings,icons[i],names[i],notes[i],null,true,v->openSettingsCategory(category));
@@ -1600,7 +1836,12 @@ public class MainActivity extends ScreenActivity {
         content.addView(card,WordUi.lp());
     }
 
-    private static int heat(int n){return n==0?Theme.SUNK:n==1?Theme.PRIMARY_SOFT:n<4?Theme.PRIMARY_TINT:Theme.PRIMARY;}
+    private static int heat(int n){
+        if(n==0)return Theme.SUNK;
+        if(n==1)return Theme.PRIMARY_SOFT;
+        if(Theme.DARK)return n<4?Theme.PRIMARY:Theme.PRIMARY_TINT;
+        return n<4?Theme.PRIMARY_TINT:Theme.PRIMARY;
+    }
 
     private void stat(LinearLayout parent,int value,String label,boolean playCount){
         LinearLayout col=ui.col();
@@ -1654,8 +1895,184 @@ public class MainActivity extends ScreenActivity {
         else if(settingsCategory==2)soundSettings();
         else if(settingsCategory==3)windowSettings();
         else if(settingsCategory==4)aiSettings();
-        else permissionSettings();
+        else if(settingsCategory==5)permissionSettings();
+        else appearanceSettings();
         settingsDraftStart=settingsDraft==null?null:settingsDraft.value();
+    }
+
+    private void appearanceSettings(){
+        AppTheme current=AppThemeStore.load(this);
+        CardStyle currentCard=CardStyleStore.load(this);
+        String activePreset=AppTheme.matchingPreset(current,currentCard);
+
+        ui.section(content,"完整设计预设",activePreset.isEmpty()?"自定义组合":null);
+        LinearLayout presetGroup=ui.group();
+        for(AppTheme.DesignPreset preset:AppTheme.PRESETS){
+            boolean selected=preset.id.equals(activePreset);
+            ui.divide(presetGroup,Theme.ROW_PAD);
+            LinearLayout row=ui.row();
+            row.setMinimumHeight(dp(68));
+            row.setPadding(dp(Theme.ROW_PAD),dp(Theme.SPACE_12),dp(Theme.ROW_PAD),dp(Theme.SPACE_12));
+
+            AppTheme.StyleOption styleOpt=AppTheme.findStyle(preset.styleId);
+            int bgHex=Theme.DARK?styleOpt.darkPreviewBg:styleOpt.lightPreviewBg;
+            int acHex=Theme.DARK?styleOpt.darkPreviewAccent:styleOpt.lightPreviewAccent;
+            row.addView(presetGlyph(preset.layoutMode,bgHex,acHex),margins(dp2(38),dp2(38),0,0,Theme.SPACE_12,0));
+
+            LinearLayout copy=ui.col();
+            TextView title=ui.type(preset.label,Theme.T_BODY);
+            title.setTypeface(Theme.MEDIUM);
+            if(selected)title.setTextColor(Theme.ACCENT_TEXT);
+            copy.addView(title);
+            TextView detail=ui.type(preset.summary,Theme.T_CAPTION);
+            detail.setTextColor(Theme.INK_2);
+            copy.addView(detail,margins(-1,-2,0,2,0,0));
+            row.addView(copy,WordUi.weight());
+
+            if(selected){
+                row.addView(ui.icon(R.drawable.ic_check,Theme.ACCENT_TEXT),new LinearLayout.LayoutParams(dp(20),dp(20)));
+            }
+            clickable(row,v->{
+                AppTheme nextTheme=AppThemeStore.load(this).applyPreset(preset.id);
+                CardStyle nextCard=AppTheme.applyPresetToCard(CardStyleStore.load(this),preset.id);
+                CardStyleStore.save(this,nextCard);
+                applyGlobalTheme(nextTheme);
+            },.985f);
+            presetGroup.addView(row,WordUi.lp());
+        }
+        content.addView(presetGroup,WordUi.lp());
+        ui.note(content,"一键切换完整视觉风格、卡片布局与进度样式；仅更新外观偏好，不会重置学习记录、自定义卡片图片/短句/纹样或语音设置。");
+
+        ui.section(content,"视觉风格",null);
+        LinearLayout styleGroup=ui.group();
+        for(AppTheme.StyleOption opt:AppTheme.STYLES){
+            boolean selected=opt.id.equals(current.style);
+            ui.divide(styleGroup,Theme.ROW_PAD);
+            LinearLayout row=ui.row();
+            row.setMinimumHeight(dp(64));
+            row.setPadding(dp(Theme.ROW_PAD),dp(Theme.SPACE_12),dp(Theme.ROW_PAD),dp(Theme.SPACE_12));
+
+            // Dual swatch preview showing surface + primary accent for the active light/dark state.
+            FrameLayout swatch=new FrameLayout(this);
+            int bgHex=Theme.DARK?opt.darkPreviewBg:opt.lightPreviewBg;
+            int acHex=Theme.DARK?opt.darkPreviewAccent:opt.lightPreviewAccent;
+            swatch.setBackground(Theme.shape(this,bgHex,Theme.RADIUS_CHIP,Theme.HAIRLINE,1));
+            View dot=new View(this);
+            dot.setBackground(Theme.oval(acHex));
+            swatch.addView(dot,new FrameLayout.LayoutParams(dp(14),dp(14),Gravity.CENTER));
+            LinearLayout.LayoutParams swLp=new LinearLayout.LayoutParams(dp(34),dp(34));
+            swLp.rightMargin=dp(Theme.SPACE_12);
+            row.addView(swatch,swLp);
+
+            LinearLayout copy=ui.col();
+            TextView title=ui.type(opt.label,Theme.T_BODY);
+            title.setTypeface(Theme.MEDIUM);
+            if(selected)title.setTextColor(Theme.ACCENT_TEXT);
+            copy.addView(title);
+            TextView detail=ui.type(opt.detail,Theme.T_CAPTION);
+            detail.setTextColor(Theme.INK_2);
+            copy.addView(detail,margins(-1,-2,0,2,0,0));
+            row.addView(copy,WordUi.weight());
+
+            if(selected){
+                row.addView(ui.icon(R.drawable.ic_check,Theme.ACCENT_TEXT),new LinearLayout.LayoutParams(dp(20),dp(20)));
+            }
+            clickable(row,v->{
+                if(opt.id.equals(AppThemeStore.load(this).style))return;
+                applyGlobalTheme(AppThemeStore.load(this).withStyle(opt.id));
+            },.985f);
+            styleGroup.addView(row,WordUi.lp());
+        }
+        content.addView(styleGroup,WordUi.lp());
+
+        ui.section(content,"明暗模式",null);
+        LinearLayout nightGroup=ui.group();
+        int nightIdx=AppTheme.NIGHT_LIGHT.equals(current.nightMode)?1:(AppTheme.NIGHT_DARK.equals(current.nightMode)?2:0);
+        LinearLayout nightBox=ui.col();
+        nightBox.setPadding(dp(Theme.ROW_PAD),dp(14),dp(Theme.ROW_PAD),dp(Theme.ROW_PAD));
+        TextView nightTitle=ui.type("应用明暗策略",Theme.T_BODY);
+        nightTitle.setTypeface(Theme.MEDIUM);
+        nightBox.addView(nightTitle);
+        Segmented nightSeg=ui.segmented(new String[]{"跟随系统","始终浅色","始终深色"},nightIdx,idx->{
+            String next=idx==1?AppTheme.NIGHT_LIGHT:(idx==2?AppTheme.NIGHT_DARK:AppTheme.NIGHT_SYSTEM);
+            if(next.equals(AppThemeStore.load(this).nightMode))return;
+            applyGlobalTheme(AppThemeStore.load(this).withNightMode(next));
+        });
+        nightBox.addView(nightSeg,margins(-1,-2,0,Theme.SPACE_12,0,0));
+        nightGroup.addView(nightBox,WordUi.lp());
+        content.addView(nightGroup,WordUi.lp());
+        ui.note(content,"切换后会同步应用到主页、复习、设置、弹窗、图标及系统状态栏/导航栏。");
+
+        ui.section(content,"复习卡片外观",null);
+        LinearLayout cardGroup=ui.group();
+        LinearLayout cardRow=ui.item(cardGroup,0,"复习卡片外观",CardStyleStore.load(this).summary(),null,true,v->Motion.open(this,new Intent(this,CardStyleActivity.class)));
+        cardStyleSummary=subtitleView(cardRow);
+        content.addView(cardGroup,WordUi.lp());
+        ui.note(content,"自定义卡片背景（本地图片、渐变、纯色）与底部短句、纹样、图片在切换全局主题后会完整保留；默认纸面随当前风格与明暗自动适配。");
+
+        ui.gap(content,Theme.SPACE_16);
+        content.addView(ui.dangerTextButton("恢复默认主题",v->{
+            if(AppThemeStore.load(this).isDefault()){toast("当前已是默认主题");return;}
+            AppThemeStore.reset(this);
+            toast("已恢复默认外观与主题");
+            recreate();
+        }));
+    }
+
+    private void applyGlobalTheme(AppTheme next){
+        AppThemeStore.save(this,next);
+        recreate();
+    }
+
+    /** Compact architectural thumbnail distinguishing classic framed, 3-layer stacked, and full-bleed presets. */
+    private View presetGlyph(String layoutMode,int bgHex,int accentHex){
+        FrameLayout box=new FrameLayout(this);
+        box.setBackground(Theme.shape(this,bgHex,10,Theme.HAIRLINE,1));
+        int surfaceHex=Theme.DARK?Theme.SUNK:Theme.SURFACE;
+        if(CardStyle.LAYOUT_STACKED.equals(layoutMode)){
+            View back=new View(this);
+            back.setBackground(Theme.shape(this,Theme.alpha(accentHex,.28f),5));
+            FrameLayout.LayoutParams bp=new FrameLayout.LayoutParams(dp(20),dp(22),Gravity.CENTER);
+            bp.topMargin=dp(4);
+            box.addView(back,bp);
+            View top=new View(this);
+            top.setBackground(Theme.shape(this,surfaceHex,5,accentHex,1.2f));
+            FrameLayout.LayoutParams tp=new FrameLayout.LayoutParams(dp(22),dp(22),Gravity.CENTER);
+            tp.bottomMargin=dp(3);
+            box.addView(top,tp);
+        }else if(CardStyle.LAYOUT_IMMERSIVE.equals(layoutMode)){
+            View full=new View(this);
+            full.setBackground(Theme.shape(this,Theme.alpha(accentHex,.24f),8));
+            box.addView(full,new FrameLayout.LayoutParams(-1,-1));
+            View bar=new View(this);
+            bar.setBackground(Theme.oval(accentHex));
+            FrameLayout.LayoutParams bp=new FrameLayout.LayoutParams(dp(9),dp(9),Gravity.TOP|Gravity.START);
+            bp.leftMargin=dp(6);bp.topMargin=dp(6);
+            box.addView(bar,bp);
+        }else{
+            View card=new View(this);
+            card.setBackground(Theme.shape(this,surfaceHex,6,Theme.HAIRLINE,1));
+            FrameLayout.LayoutParams cp=new FrameLayout.LayoutParams(dp(24),dp(24),Gravity.CENTER);
+            box.addView(card,cp);
+            View dot=new View(this);
+            dot.setBackground(Theme.oval(accentHex));
+            box.addView(dot,new FrameLayout.LayoutParams(dp(8),dp(8),Gravity.CENTER));
+        }
+        return box;
+    }
+
+    private static TextView subtitleView(LinearLayout row){
+        if(row==null)return null;
+        for(int i=0;i<row.getChildCount();i++){
+            View child=row.getChildAt(i);
+            if(child instanceof LinearLayout){
+                LinearLayout copy=(LinearLayout)child;
+                if(copy.getChildCount()>1&&copy.getChildAt(1) instanceof TextView){
+                    return (TextView)copy.getChildAt(1);
+                }
+            }
+        }
+        return null;
     }
 
     private String[] readIntervals(){
@@ -1682,7 +2099,7 @@ public class MainActivity extends ScreenActivity {
         try{n=Long.parseLong(field.getText().toString().trim());}catch(Exception e){n=-1;}
         if(n<1||n>5256000){hint.setText("请输入 1–5256000 分钟");hint.setTextColor(Theme.DANGER);return;}
         if(n==fallback){hint.setText("默认 "+prettyMinutes(fallback));hint.setTextColor(Theme.INK_2);}
-        else{hint.setText("= "+prettyMinutes(n)+" · 默认 "+prettyMinutes(fallback));hint.setTextColor(Theme.PRIMARY);}
+        else{hint.setText("= "+prettyMinutes(n)+" · 默认 "+prettyMinutes(fallback));hint.setTextColor(Theme.ACCENT_TEXT);}
     }
 
     private void intervalSettings(){
@@ -1851,6 +2268,8 @@ public class MainActivity extends ScreenActivity {
         Segmented mode=segmentBlock(cards,"卡片正面",new String[]{"先英文","先中文","随机"},Math.max(0,Math.min(2,prefs.getInt("reviewMode",0))));
         Switch shuffle=ui.switchRow(cards,"打乱单词顺序",null,prefs.getBoolean("shuffleWords",false));
         Switch motion=ui.switchRow(cards,"界面动态效果","关闭后页面与列表的过渡立即呈现",prefs.getBoolean("motion",true));
+        LinearLayout cardStyleRow=ui.item(cards,0,"复习卡片外观",CardStyleStore.load(this).summary(),null,true,v->Motion.open(this,new Intent(this,CardStyleActivity.class)));
+        cardStyleSummary=subtitleView(cardStyleRow);
         content.addView(cards,WordUi.lp());
         ui.note(content,"词性/义项练习可在任务详情里单独开始：正面英文，从多个词性释义中选择。");
 
@@ -1888,7 +2307,7 @@ public class MainActivity extends ScreenActivity {
         ui.section(content,"朗读",null);
         LinearLayout speech=ui.group();
         Switch autoSpeak=ui.switchRow(speech,"揭晓答案时自动朗读单词和例句",null,prefs.getBoolean("autoSpeak",true));
-        ui.item(speech,0,"朗读声音与语速","系统声音、MiMo 或克隆音色",null,true,v->Motion.open(this,new Intent(this,VoiceSettingsActivity.class)));
+        ui.item(speech,0,"朗读声音与语速","系统声音、MiMo 预置、设计或克隆音色",null,true,v->Motion.open(this,new Intent(this,VoiceSettingsActivity.class)));
         content.addView(speech,WordUi.lp());
 
         ui.section(content,"交互反馈",null);
@@ -1917,16 +2336,18 @@ public class MainActivity extends ScreenActivity {
         });
         haptic.setOnCheckedChangeListener((b,on)->Feedback.tickToggle(b,on));
         Switch reminderSound=ui.switchRow(feedback,"到期通知使用声音",null,prefs.getBoolean("reminderSound",true));
+        Switch reminderVoice=ui.switchRow(feedback,"到期提醒语音播报","到点时用所选音色朗读提醒；离线或失败时自动回退系统语音",prefs.getBoolean("reminderVoiceSpeak",false));
         content.addView(feedback,WordUi.lp());
-        ui.note(content,"到期通知使用系统通知声音，仍受系统静音与勿扰设置影响。");
+        ui.note(content,"到期通知使用系统通知声音，语音播报仍受系统静音与勿扰设置影响。");
 
-        settingsDraft=()->autoSpeak.isChecked()+"|"+feedbackSound.isChecked()+"|"+haptic.isChecked()+"|"+reminderSound.isChecked();
+        settingsDraft=()->autoSpeak.isChecked()+"|"+feedbackSound.isChecked()+"|"+haptic.isChecked()+"|"+reminderSound.isChecked()+"|"+reminderVoice.isChecked();
         saveSettings=()->{
             boolean ok=prefs.edit()
                     .putBoolean("autoSpeak",autoSpeak.isChecked())
                     .putBoolean("feedbackSound",feedbackSound.isChecked())
                     .putBoolean("haptic",haptic.isChecked())
                     .putBoolean("reminderSound",reminderSound.isChecked())
+                    .putBoolean("reminderVoiceSpeak",reminderVoice.isChecked())
                     .commit();
             if(!ok){error("设置未能保存");return false;}
             Notifications.ensureChannel(this);
@@ -1980,7 +2401,7 @@ public class MainActivity extends ScreenActivity {
             TextView meta=ui.type(active.optString("name")+" · "+AiSettings.providerLabel(active),Theme.T_CAPTION);
             block.addView(meta,margins(-1,-2,0,Theme.SPACE_4,0,0));
             TextView state=ui.type(AiSettings.statusText(active),Theme.T_CAPTION);
-            state.setTextColor(AiSettings.failed(active)?Theme.DANGER:Theme.PRIMARY);
+            state.setTextColor(AiSettings.failed(active)?Theme.DANGER:Theme.ACCENT_TEXT);
             block.addView(state,margins(-1,-2,0,2,0,0));
         }
         current.addView(block,WordUi.lp());
@@ -2033,11 +2454,11 @@ public class MainActivity extends ScreenActivity {
         copy.addView(meta,margins(-1,-2,0,2,0,0));
         boolean fail=AiSettings.failed(config);
         TextView state=ui.type(AiSettings.statusText(config),Theme.T_CAPTION);
-        state.setTextColor(fail?Theme.DANGER:Theme.PRIMARY);
+        state.setTextColor(fail?Theme.DANGER:Theme.ACCENT_TEXT);
         state.setMaxLines(2);
         copy.addView(state,margins(-1,-2,0,2,0,0));
         row.addView(copy,WordUi.weight());
-        if(config.optString("id").equals(AiSettings.activeId(this)))row.addView(ui.chip("使用中",Theme.PRIMARY_SOFT,Theme.PRIMARY),margins(-2,-2,Theme.SPACE_8,0,Theme.SPACE_4,0));
+        if(config.optString("id").equals(AiSettings.activeId(this)))row.addView(ui.chip("使用中",Theme.PRIMARY_SOFT,Theme.ACCENT_TEXT),margins(-2,-2,Theme.SPACE_8,0,Theme.SPACE_4,0));
         row.addView(ui.icon(R.drawable.ic_chevron_right,Theme.INK_3),margins(dp2(Theme.ICON_SMALL),dp2(Theme.ICON_SMALL),Theme.SPACE_4,0,0,0));
         String label=config.optString("name")+"，"+AiSettings.describe(config)+"，"+AiSettings.statusText(config);
         row.setContentDescription(label);
@@ -2403,7 +2824,7 @@ public class MainActivity extends ScreenActivity {
                 row.setMinimumHeight(dp(Theme.ROW_HEIGHT));
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setPadding(0,dp(Theme.SPACE_8),0,dp(Theme.SPACE_8));
-                if(id.equals(current)){row.setTextColor(Theme.PRIMARY);row.setTypeface(Theme.MEDIUM);}
+                if(id.equals(current)){row.setTextColor(Theme.ACCENT_TEXT);row.setTypeface(Theme.MEDIUM);}
                 clickable(row,v->{target.setText(id);sheet.dismiss();},.985f);
                 list.addView(row,WordUi.lp());
             }
@@ -2439,7 +2860,7 @@ public class MainActivity extends ScreenActivity {
         LinearLayout row=ui.row();
         row.setMinimumHeight(dp(64));
         row.setPadding(dp(Theme.ROW_PAD),dp(Theme.SPACE_12),dp(Theme.SPACE_12),dp(Theme.SPACE_12));
-        row.addView(ui.icon(ok?R.drawable.ic_circle_check:R.drawable.ic_circle_alert,ok?Theme.PRIMARY:Theme.WARN),margins(dp2(Theme.ICON),dp2(Theme.ICON),0,0,Theme.SPACE_16,0));
+        row.addView(ui.icon(ok?R.drawable.ic_circle_check:R.drawable.ic_circle_alert,ok?Theme.ACCENT_TEXT:Theme.WARN),margins(dp2(Theme.ICON),dp2(Theme.ICON),0,0,Theme.SPACE_16,0));
         LinearLayout copy=ui.col();
         TextView name=ui.type(title,Theme.T_BODY);
         name.setTypeface(Theme.MEDIUM);

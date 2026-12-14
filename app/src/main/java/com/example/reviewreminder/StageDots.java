@@ -24,7 +24,7 @@ final class StageDots extends View {
     private final boolean alert,clamped;
     private boolean ringNext=true;
     private final float dot,gap,stroke,labelGap;
-    private int onColor=Theme.PRIMARY;
+    private int onColor=Theme.PRIMARY,offColor=Theme.HAIRLINE;
 
     StageDots(Context c,int total,int done,boolean alert){
         super(c);
@@ -59,6 +59,7 @@ final class StageDots extends View {
     }
     StageDots ringNext(boolean on){ringNext=on;invalidate();return this;}
     StageDots color(int c){onColor=c;invalidate();return this;}
+    StageDots offColor(int c){offColor=c;invalidate();return this;}
 
     @Override protected void onMeasure(int w,int h){
         float dotsW=visibleDots*dot+(visibleDots-1)*gap;
@@ -78,7 +79,7 @@ final class StageDots extends View {
         for(int i=0;i<visibleDots;i++){
             if(i<filledDots){paint.setStyle(Paint.Style.FILL);paint.setColor(onColor);c.drawCircle(x,y,r,paint);}
             else if(i==filledDots&&ringNext&&done<total){paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(stroke);paint.setColor(alert?Theme.DANGER:onColor);c.drawCircle(x,y,r-stroke/2,paint);}
-            else {paint.setStyle(Paint.Style.FILL);paint.setColor(Theme.HAIRLINE);c.drawCircle(x,y,r,paint);}
+            else {paint.setStyle(Paint.Style.FILL);paint.setColor(offColor);c.drawCircle(x,y,r,paint);}
             x+=dot+gap;
         }
         if(clamped){

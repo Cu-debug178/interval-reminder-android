@@ -48,11 +48,11 @@ public final class BackupActivity extends ScreenActivity {
         LinearLayout card=ui.card();
         card.addView(ui.type("包含内容",Theme.T_HEADLINE));
         ui.gap(card,Theme.SPACE_4);
-        TextView scope=ui.type("计划与单词、复习进度、拼写历史、错题本、词汇关系、训练选词、AI 翻译记录和音色配置。",Theme.T_CAPTION);
+        TextView scope=ui.type("计划与单词、复习进度、拼写历史、错题本、词汇关系、训练选词、AI 翻译记录、全局主题与卡片外观、音色配置。",Theme.T_CAPTION);
         scope.setTextColor(Theme.INK_2);
         card.addView(scope);
         ui.gap(card,Theme.SPACE_12);
-        images=ui.check("包含单词卡上的旧图片",true);
+        images=ui.check("包含单词卡旧图片与卡片外观图片",true);
         card.addView(images,WordUi.lp());
         audio=ui.check("包含参考音频（可能包含你的声音，体积较大）",false);
         card.addView(audio,WordUi.lp());
@@ -106,7 +106,7 @@ public final class BackupActivity extends ScreenActivity {
                     out.write(text.getBytes("UTF-8"));
                     out.flush();
                 }
-                final String detail="备份已导出："+summary(json)+"\n未包含 API Key"+(includeAudio?"，包含参考音频":"，未包含参考音频")+(includeImages?"，包含旧图片":"，未包含旧图片");
+                final String detail="备份已导出："+summary(json)+"\n未包含 API Key"+(includeAudio?"，包含参考音频":"，未包含参考音频")+(includeImages?"，包含图片":"，未包含图片");
                 final String brief="备份已导出（"+shortCount(json)+"）";
                 // Always deliver outcome via Notice: falls back to system Toast if the user left the screen.
                 MAIN.post(()->{
@@ -174,7 +174,7 @@ public final class BackupActivity extends ScreenActivity {
             try{
                 BackupManager.Result result=BackupManager.apply(app,backup,replace);
                 final boolean hasWarn=result.warning!=null&&!result.warning.isEmpty();
-                final String detail=result.summary()+" "+result.tasksAdded+" 个新计划，"+result.wordsAdded+" 个新单词，"+result.wrongStates+" 条错词记录，"+result.relations+" 条词汇关系，"+result.exercises+" 道翻译练习，"+result.profiles+" 个音色，"+result.images+" 张旧图片。\n已重新安排未完成计划的提醒。"+(hasWarn?"\n"+result.warning:"");
+                final String detail=result.summary()+" "+result.tasksAdded+" 个新计划，"+result.wordsAdded+" 个新单词，"+result.wrongStates+" 条错词记录，"+result.relations+" 条词汇关系，"+result.exercises+" 道翻译练习，"+result.profiles+" 个音色，"+result.images+" 张图片。\n已重新安排未完成计划的提醒。"+(hasWarn?"\n"+result.warning:"");
                 MAIN.post(()->{
                     if(!isFinishing()&&!isDestroyed()){
                         loaded=null;

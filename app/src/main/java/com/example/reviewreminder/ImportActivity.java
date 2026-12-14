@@ -223,7 +223,7 @@ public final class ImportActivity extends ScreenActivity {
 
         LinearLayout copy=ui.col();
         TextView label=ui.type("继续校对草稿",Theme.T_HEADLINE);
-        label.setTextColor(Theme.PRIMARY);
+        label.setTextColor(Theme.ACCENT_TEXT);
         copy.addView(label);
         TextView sub=Theme.tnum(ui.type(detail,Theme.T_CALLOUT));
         sub.setMaxLines(2);
@@ -233,7 +233,7 @@ public final class ImportActivity extends ScreenActivity {
         copy.addView(sub,sp);
         row.addView(copy,WordUi.weight());
 
-        ImageView chevron=ui.icon(R.drawable.ic_chevron_right,Theme.PRIMARY);
+        ImageView chevron=ui.icon(R.drawable.ic_chevron_right,Theme.ACCENT_TEXT);
         row.addView(chevron,new LinearLayout.LayoutParams(ui.dp(Theme.ICON_SMALL),ui.dp(Theme.ICON_SMALL)));
         clickable(row,Theme.RIPPLE_ACCENT,v->edit(true));
         return row;
@@ -245,7 +245,7 @@ public final class ImportActivity extends ScreenActivity {
         row.setMinimumHeight(ui.dp(80));
         row.setPadding(ui.dp(Theme.SPACE_16),ui.dp(Theme.SPACE_16),ui.dp(Theme.SPACE_16),ui.dp(Theme.SPACE_16));
         row.setBackground(Theme.shape(this,Theme.SURFACE,Theme.RADIUS_CARD));
-        row.addView(halo(icon,Theme.PRIMARY_SOFT,Theme.PRIMARY),iconParams());
+        row.addView(halo(icon,Theme.PRIMARY_SOFT,Theme.ACCENT_TEXT),iconParams());
 
         LinearLayout copy=ui.col();
         LinearLayout head=ui.row();
@@ -254,7 +254,7 @@ public final class ImportActivity extends ScreenActivity {
         t.setEllipsize(android.text.TextUtils.TruncateAt.END);
         head.addView(t,WordUi.weight());
         if(recommended){
-            TextView badge=ui.chip("推荐",Theme.PRIMARY_SOFT,Theme.PRIMARY);
+            TextView badge=ui.chip("推荐",Theme.PRIMARY_SOFT,Theme.ACCENT_TEXT);
             LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-2,-2);
             bp.leftMargin=ui.dp(Theme.SPACE_8);
             head.addView(badge,bp);

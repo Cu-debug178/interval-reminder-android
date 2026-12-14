@@ -153,7 +153,7 @@ public final class WordEditorActivity extends ScreenActivity {
         if(!cats.isEmpty()){
             LinearLayout catRow=ui.row();
             for(String existing:cats){
-                TextView chip=ui.chip(existing,Theme.PRIMARY_SOFT,Theme.PRIMARY);
+                TextView chip=ui.chip(existing,Theme.PRIMARY_SOFT,Theme.ACCENT_TEXT);
                 chip.setPadding(ui.dp(10),ui.dp(5),ui.dp(10),ui.dp(5));
                 chip.setClickable(true);chip.setFocusable(true);
                 Theme.applyRipple(chip,chip.getBackground(),Theme.RIPPLE_ACCENT);
@@ -171,7 +171,7 @@ public final class WordEditorActivity extends ScreenActivity {
         ui.gap(card,Theme.SPACE_20);
 
         aiButton=ui.textButton("AI 生成例句",v->aiExample());
-        ui.setIcon(aiButton,R.drawable.ic_sparkles,Theme.PRIMARY,16);
+        ui.setIcon(aiButton,R.drawable.ic_sparkles,Theme.ACCENT_TEXT,16);
         aiButton.setCompoundDrawablePadding(ui.dp(6));
         if(aiBusy)WordUi.setLoading(aiButton,true,"生成中…");
         labelRow(card,"例句","可留空",aiButton);
@@ -288,7 +288,7 @@ public final class WordEditorActivity extends ScreenActivity {
 
         String catText=word.optString("category","").trim();
         if(!catText.isEmpty()){
-            TextView catChip=ui.chip(catText,Theme.PRIMARY_SOFT,Theme.PRIMARY);
+            TextView catChip=ui.chip(catText,Theme.PRIMARY_SOFT,Theme.ACCENT_TEXT);
             LinearLayout.LayoutParams clp=new LinearLayout.LayoutParams(-2,-2);
             clp.bottomMargin=ui.dp(Theme.SPACE_16);
             card.addView(catChip,clp);

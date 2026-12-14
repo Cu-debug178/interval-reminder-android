@@ -89,7 +89,7 @@ public final class PlansActivity extends ScreenActivity {
         summaryCard.setPadding(dp(Theme.SPACE_8),dp(Theme.SPACE_16),dp(Theme.SPACE_8),dp(Theme.SPACE_16));
         statCol(summaryCard,String.valueOf(totalPlans),"全部计划",Theme.INK);
         statDiv(summaryCard);
-        statCol(summaryCard,String.valueOf(totalWords),"累计词卡",Theme.PRIMARY);
+        statCol(summaryCard,String.valueOf(totalWords),"累计词卡",Theme.ACCENT_TEXT);
         statDiv(summaryCard);
         statCol(summaryCard,String.valueOf(activeCount),"进行中",Theme.INK);
         statDiv(summaryCard);
@@ -219,7 +219,7 @@ public final class PlansActivity extends ScreenActivity {
         LinearLayout top=ui.row();
         top.addView(ui.chip(st,chipFill,chipInk));
         if(hasMap&&wordCount>0){
-            TextView mapTag=ui.chip("关系图",Theme.PRIMARY_SOFT,Theme.PRIMARY);
+            TextView mapTag=ui.chip("关系图",Theme.PRIMARY_SOFT,Theme.ACCENT_TEXT);
             LinearLayout.LayoutParams mp=new LinearLayout.LayoutParams(-2,-2);
             mp.leftMargin=dp(4);
             top.addView(mapTag,mp);
@@ -351,7 +351,7 @@ public final class PlansActivity extends ScreenActivity {
     }
 
     private static int chipInk(String st){
-        if("进行中".equals(st))return Theme.PRIMARY;
+        if("进行中".equals(st))return Theme.ACCENT_TEXT;
         if("未开始".equals(st))return Theme.WARN;
         return Theme.INK_2;
     }

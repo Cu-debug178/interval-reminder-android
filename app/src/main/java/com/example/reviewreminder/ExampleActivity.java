@@ -166,7 +166,7 @@ public final class ExampleActivity extends ScreenActivity {
         labelRow.setPadding(ui.dp(Theme.SPACE_4), 0, 0, 0);
         labelRow.addView(ui.sectionLabel("为这个词写一个英文例句"), WordUi.weight());
         final Button ai = ui.textButton("AI 生成", null);
-        ui.setIcon(ai, R.drawable.ic_sparkles, Theme.PRIMARY, 16);
+        ui.setIcon(ai, R.drawable.ic_sparkles, Theme.ACCENT_TEXT, 16);
         ai.setContentDescription("AI 生成例句");
         ai.setOnClickListener(v -> aiFill(word, ai));
         labelRow.addView(ai, new LinearLayout.LayoutParams(-2, -2));
@@ -175,7 +175,7 @@ public final class ExampleActivity extends ScreenActivity {
         exampleInput = WordUi.input(this, "输入例句", draft);
         exampleInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         exampleInput.setTypeface(Theme.SERIF);
-        exampleInput.setTextSize(17);
+        exampleInput.setTextSize(Theme.HEADLINE_SIZE);
         exampleInput.setHint(SpellingActivity.sansHint("输入例句", 0));
         exampleInput.setGravity(Gravity.TOP | Gravity.START);
         exampleInput.setMinLines(3);
@@ -333,7 +333,7 @@ public final class ExampleActivity extends ScreenActivity {
         card.setPadding(ui.dp(Theme.SPACE_8), ui.dp(Theme.SPACE_24), ui.dp(Theme.SPACE_8), ui.dp(Theme.SPACE_20));
         LinearLayout stats = ui.row();
         stats.setGravity(Gravity.TOP);
-        stat(stats, saved, "已保存", saved > 0 ? Theme.PRIMARY : Theme.INK);
+        stat(stats, saved, "已保存", saved > 0 ? Theme.ACCENT_TEXT : Theme.INK);
         stat(stats, later, "稍后补充", Theme.INK_2);
         card.addView(stats, WordUi.lp());
         stage.addView(card, WordUi.lp());

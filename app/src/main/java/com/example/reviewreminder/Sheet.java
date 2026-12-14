@@ -51,14 +51,14 @@ final class Sheet {
     /** Mirrors the platform's cancelable / close-on-touch-outside pair (the window is full screen, so
      *  Dialog itself never sees an "outside" touch; the scrim below handles it). */
     private boolean cancelable=true,closeOnTouchOutside;
-    private static final float BASE_DIM=.32f;
-    private float baseDim=BASE_DIM,lastDim=BASE_DIM;
+    private static float defaultDim(){return Theme.DARK?.54f:.32f;}
+    private float baseDim=defaultDim(),lastDim=defaultDim();
     private ValueAnimator dragAnim;
     private boolean dismissing;
 
     Sheet(Activity a){
         this.a=a;
-        dialog=new Dialog(a,R.style.SheetDialog){
+        dialog=new Dialog(a,Theme.DARK?R.style.SheetDialog_Dark:R.style.SheetDialog){
             @Override public void setCancelable(boolean c){super.setCancelable(c);cancelable=c;}
             // Same rule as Dialog: asking to close on outside touch also makes the dialog cancelable.
             @Override public void setCanceledOnTouchOutside(boolean c){super.setCanceledOnTouchOutside(c);closeOnTouchOutside=c;if(c)cancelable=true;}
@@ -66,7 +66,8 @@ final class Sheet {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         panel=new LinearLayout(a);panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackground(Theme.topRounded(a,Theme.SURFACE,Theme.RADIUS_SHEET));
-        panel.setPadding(0,dp(8),0,dp(12));
+        final int baseBottomPad=dp(12);
+        panel.setPadding(0,dp(8),0,baseBottomPad);
         View handle=new View(a);handle.setBackground(Theme.shape(a,Theme.HAIRLINE,2));
         LinearLayout.LayoutParams hp=new LinearLayout.LayoutParams(dp(36),dp(4));hp.gravity=Gravity.CENTER_HORIZONTAL;hp.bottomMargin=dp(8);panel.addView(handle,hp);
         header=col();header.setPadding(dp(24),dp(12),dp(24),dp(4));header.setVisibility(View.GONE);panel.addView(header);
@@ -82,6 +83,11 @@ final class Sheet {
         // Weighted scroll would collapse in WRAP_CONTENT; a max-height wrapper keeps long sheets scrollable.
         sheetView=new MaxHeight(a,panel);
         root=new Scrim(a,sheetView);
+        root.setOnApplyWindowInsetsListener((v,insets)->{
+            int bottomInset=insets.getSystemWindowInsetBottom();
+            panel.setPadding(0,dp(8),0,baseBottomPad+bottomInset);
+            return insets;
+        });
         float widthDp=a.getResources().getDisplayMetrics().widthPixels/a.getResources().getDisplayMetrics().density;
         root.addView(sheetView,new FrameLayout.LayoutParams(widthDp>600?dp(600):ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL));
         dialog.setContentView(root);
@@ -98,13 +104,14 @@ final class Sheet {
             w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
             w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT);
             w.setGravity(Gravity.BOTTOM);
-            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);w.setDimAmount(BASE_DIM);
+            w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);w.setDimAmount(defaultDim());
             w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
             if(!Motion.enabled(a))w.setWindowAnimations(0);
             w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
             w.setStatusBarColor(Color.TRANSPARENT);
             if(android.os.Build.VERSION.SDK_INT>=26)w.setNavigationBarColor(Theme.SURFACE);
-            w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|(android.os.Build.VERSION.SDK_INT>=26?0x10:0));
+            int flags=Theme.DARK?0:(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|(android.os.Build.VERSION.SDK_INT>=26?0x10:0));
+            w.getDecorView().setSystemUiVisibility(flags);
             if(android.os.Build.VERSION.SDK_INT>=29)w.getDecorView().setForceDarkAllowed(false);
         }
     }
@@ -404,7 +411,7 @@ final class Sheet {
         LinearLayout copy=col();TextView t=new TextView(a);t.setText(label);Theme.style(t,Theme.T_BODY);t.setTextSize(16);t.setTextColor(fg);copy.addView(t);
         if(detail!=null&&!detail.isEmpty()){TextView d=new TextView(a);d.setText(detail);Theme.style(d,Theme.T_CAPTION);d.setTextColor(Theme.INK_2);copy.addView(d);}
         r.addView(copy,new LinearLayout.LayoutParams(0,-2,1));
-        if(checked){ImageView c=new ImageView(a);c.setImageResource(R.drawable.ic_check);c.setImageTintList(android.content.res.ColorStateList.valueOf(Theme.PRIMARY));r.addView(c,new LinearLayout.LayoutParams(dp(20),dp(20)));t.setTextColor(Theme.PRIMARY);t.setTypeface(Theme.MEDIUM);}
+        if(checked){ImageView c=new ImageView(a);c.setImageResource(R.drawable.ic_check);c.setImageTintList(android.content.res.ColorStateList.valueOf(Theme.ACCENT_TEXT));r.addView(c,new LinearLayout.LayoutParams(dp(20),dp(20)));t.setTextColor(Theme.ACCENT_TEXT);t.setTypeface(Theme.MEDIUM);}
         r.setClickable(true);r.setFocusable(true);
         r.setBackground(Theme.shape(a,Color.TRANSPARENT,Theme.RADIUS_FIELD));Theme.applyRipple(r,r.getBackground(),Theme.RIPPLE_LIGHT);Motion.press(r,.985f);
         r.setOnClickListener(v->{dialog.dismiss();if(action!=null)action.run();});
@@ -420,9 +427,9 @@ final class Sheet {
     /** Filled primary action; dismisses then runs. */
     Sheet primary(String label,Runnable action){return primaryIf(label,()->{if(action!=null)action.run();return true;});}
     /** Filled primary action that stays open when {@code check} returns false (validation). */
-    Sheet primaryIf(String label,Check check){primary=addButton(label,Theme.PRIMARY,Color.WHITE,Theme.RIPPLE_DARK,check,true);return this;}
+    Sheet primaryIf(String label,Check check){primary=addButton(label,Theme.PRIMARY,Theme.ON_PRIMARY,Theme.RIPPLE_DARK,check,true);return this;}
     /** Destructive filled action. */
-    Sheet danger(String label,Runnable action){primary=addButton(label,Theme.DANGER,Color.WHITE,Theme.RIPPLE_DARK,()->{if(action!=null)action.run();return true;},true);return this;}
+    Sheet danger(String label,Runnable action){primary=addButton(label,Theme.DANGER,Theme.ON_PRIMARY,Theme.RIPPLE_DARK,()->{if(action!=null)action.run();return true;},true);return this;}
     /** Quiet action (cancel / keep / back); null action simply closes. */
     Sheet secondary(String label,Runnable action){return secondaryIf(label,()->{if(action!=null)action.run();return true;});}
     Sheet secondaryIf(String label,Check check){secondary=addButton(label,Theme.SUNK,Theme.INK,Theme.RIPPLE_LIGHT,check,false);return this;}
@@ -451,14 +458,14 @@ final class Sheet {
     Sheet cancelable(boolean on){dialog.setCancelable(on);dialog.setCanceledOnTouchOutside(on);return this;}
     Sheet onDismiss(Runnable r){userDismiss=r;return this;}
     Sheet show(){
-        if(a.isFinishing())return this;
+        if(a.isFinishing()||a.isDestroyed())return this;
         if(!dialog.isShowing()){
             cancelDragAnim();
             dismissing=false;
             sheetView.setTranslationY(0f);
             boolean nested=false;
             for(Sheet s:open.keySet())if(s!=this&&s.a==a&&s.isShowing()){nested=true;break;}
-            baseDim=nested?0f:BASE_DIM;
+            baseDim=nested?0f:defaultDim();
             lastDim=baseDim;
             Window w=dialog.getWindow();
             if(w!=null){
@@ -470,8 +477,16 @@ final class Sheet {
         }else dialog.show();
         return this;
     }
-    void dismiss(){dialog.dismiss();}
+    void dismiss(){try{if(dialog.isShowing())dialog.dismiss();}catch(Exception ignored){}open.remove(this);}
     boolean isShowing(){return dialog.isShowing();}
+
+    /** Safely dismisses any open sheets belonging to {@code a} so theme/config changes never leak windows. */
+    static void dismissAllFor(Activity a){
+        if(a==null)return;
+        java.util.List<Sheet> targets=new java.util.ArrayList<>();
+        for(Sheet s:open.keySet())if(s!=null&&s.a==a)targets.add(s);
+        for(Sheet s:targets)s.dismiss();
+    }
 
     /** Convenience: single-choice picker. */
     static Sheet pick(Activity a,String title,String[] options,int selected,OnPick pick){return new Sheet(a).title(title).choices(options,selected,pick).show();}

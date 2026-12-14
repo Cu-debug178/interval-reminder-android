@@ -33,6 +33,10 @@
 | `SKELETON` / `SKELETON_STRONG` | `#ECEAE4` / `#E2DFD8` | 静态骨架灰块（正文行 / 词头与标签占位），无扫光 |
 | `NOTICE_BG` / `NOTICE_FG` | `#F21B2220` / `#F6F5F1` | Notice 暗墨胶囊底与纸色文字 |
 | `NOTICE_OK_ICON` / `NOTICE_ERR_ICON` | `#9FD3BF` / `#F2A28F` | Notice 成功与错误图标色 |
+| `ACCENT_TEXT` / `ON_PRIMARY` | 浅 `#1F5A4C` · 深 `primaryTint` / `#FFFFFF` | 强调色正文/图标（深浅模式均满足 AA） / 实心主色或危险色底上的文字 |
+| `GLASS_BG` / `GLASS_SHEEN_TOP` | 浅 `surface 86%` · 深 `surface 85%` / 顶光渐变 | 悬浮液态玻璃导航栏单层半透明底与顶部柔光（仅操作层） |
+| `GLASS_HIGHLIGHT` / `GLASS_BORDER` / `GLASS_SHADOW` | 高光描边 / 外发丝边 / 柔和阴影色 | 悬浮胶囊顶部高光棱线、浅底分界边与 API 28+ 染色投影 |
+| `GLASS_LENS_BG` / `GLASS_LENS_SHEEN` / `GLASS_LENS_STROKE` | `primarySoft 92–95%` + 透镜柔光与细描边 | 导航栏选中态滑动玻璃透镜（同属操作层单层，不叠模糊） |
 
 - **对比度**：`INK`/`INK_2` 对 `BG`、`SURFACE` 满足正文可读；`INK_3` 只用于非关键辅助信息（占位、脚注、未选中图标），禁止用 `INK_3` 承载必须读到的内容。
 - **分类色例外**：思维导图分支色、手绘笔色等数据可视化与绘画内容调色板是内容色而非界面强调色，已统一登记在 `Theme`（`BRANCH_INK`/`BRANCH_SOFT`/`MAP_SHADOW` 与 `DRAW_PALETTE`/`DRAW_PURPLE`），禁止散落在 View 里。其中手绘紫色笔（`DRAW_PURPLE = #7A5DA8`）作为绘画内容色保留，不作 UI 强调色。
@@ -61,7 +65,8 @@
 | chip `RADIUS_CHIP` | 10 | 12 |
 | Sheet 顶部 `RADIUS_SHEET` | 24 | 26（仅上方两角） |
 | 骨架占位条 `RADIUS_SKELETON` | — | 6（≤6dp 保持普通圆弧） |
-| 胶囊（Notice、标签栏选中丸） | 高度一半 | 保持胶囊语义，轮廓连续 |
+| 悬浮导航胶囊 `RADIUS_NAV` / 内透镜 | — | 30 / 25（同心：`RADIUS_NAV - NAV_INSET(5)`，连续曲率） |
+| 胶囊（Notice 等） | 高度一半 | 保持胶囊语义，轮廓连续 |
 
 - **同心嵌套**：内半径 ≈ 外半径 − 内边距。已达标的例子：`Segmented` 轨道 14 − padding 3 = 滑块 11；标签栏选中丸与栏内边距同理；卡片内输入框按此公式取。
 - **豁免（保持正圆）**：`StageDots` 圆点与圆环、圆形图标按钮的无边界涟漪、开关滑钮、`ProgressLine` 端头、热力图方格（方形不圆角）。超椭圆会把真圆压成团块。
@@ -71,9 +76,9 @@
 
 界面分两层：下面是**内容层**（词卡、列表、分组、导图画布），上面是**操作层**（底部标签栏、固定操作区、Sheet、Notice、悬浮按钮）。
 
-- **内容层永远实心**：纸面与白面，不放玻璃、不放模糊、不放半透明叠层。内容层上玻璃 = 失去层级、界面发飘，是明确禁止项。
-- **操作层默认实心**：现行标签栏是纸色实心 + 发丝线（v0.6 已去掉玻璃感底栏，保持）。Sheet 白面实心，遮罩 32% 墨色。
-- 若将来确要用半透明材质，只许操作层、只许一层，并同时满足：① 滚动内容从其下通过时图标/文字仍可辨（不够就调实、着色）；② 按下有轻微胀大形变、松手恢复；③ API 31 以下无 `RenderEffect` 模糊时自动退回实心（minSdk 23 必须兜底）；④ 不与另一层半透明叠加。达不到就不用——纸与墨的克制优先于材质噱头。
+- **内容层永远实心**：纸面与白面（及深色模式分层深面），不放玻璃、不放模糊、不放半透明叠层。内容层上玻璃 = 失去层级、界面发飘，是明确禁止项。
+- **操作层液态玻璃只放一层**：`MainActivity` 悬浮底部导航胶囊采用单层 Apple 风格液态玻璃质感（`Theme.glassCapsule`，基于共享 G2 连续曲率路径）：四周留边悬浮于滚动内容之上（最大宽 400dp），由半透明底（`GLASS_BG`）+ 顶部柔光渐变（`GLASS_SHEEN_TOP`）+ 内高光描边（`GLASS_HIGHLIGHT`）+ 外发丝边（`GLASS_BORDER`）+ 柔和投影构成，**纯令牌模拟、不做实时模糊**，硬件与软件渲染路径一致清晰。Sheet 与固定页脚保持实心，禁止两层半透明或玻璃叠加。
+- **玻璃交互要求**：① 滚动内容从胶囊下方通过时图标与文字仍清晰可辨（内容底部预留 120dp + 系统底栏安全区留白）；② 按下当前选中页时玻璃透镜轻微胀大形变（`PRESS_SWELL ≈ 4.5%`）、松手回弹；③ 切换标签与横向划选由 `Motion.SpringLens` 弹簧物理驱动，带速度耦合伸长与轻回弹，减动效模式立即落位。
 
 ## 5. 六个界面零件在本应用的映射
 
@@ -82,7 +87,7 @@
 | **骨架屏 Skeleton** | 整页/整卡在等待 → 按最终版式占位的浅灰块；只有一小块等待才用转圈/进度线。等待 <~200ms 不显示占位（防闪烁） | 本地数据加载是即时的，**不加骨架屏**。AI 等待（拍照识词、AI 整理、错题分析、词根对比、情景短文、本轮复盘、造句批改、翻译出题与批改、例句生成、导图整理）统一经 `WordUi.DelayedShow`（`Theme.SKELETON_DELAY_MS = 200ms` 防闪烁）呈现与最终版式一致的静态灰块（`Theme.SKELETON` / `SKELETON_STRONG`，无扫光）+ live-region 阶段文案 + 取消/返回路径，减动效一致 |
 | **下拉刷新 Pull to Refresh** | 内容应自己更新，下拉只是补充，永不做唯一更新手段 | **不设下拉刷新**：数据全本地，首页/日历在 `onResume` 与日期变化时自动重算（现行 `renderAtScroll` 保滚动位）。禁止为「像个 App」硬加 `SwipeRefreshLayout` |
 | **标签页 Tabs** | 同一层级内并排切换的几组内容 | 页内分组用 `Segmented`（2–5 个短标签）：已完成筛选、复习方向、计划筛选。标签 >5 个或文字长 → 改 Sheet 选择或列表，不硬塞分段 |
-| **标签栏 Tab Bar** | 顶层板块主导航，必须常驻，用户靠它知道自己在哪 | `MainActivity` 外壳底部三页（主页/日历/我的）常驻，选中丸 + Medium 字重。模态流（复习、拼写、义项、例句、造句、翻译）是例外：全屏专注、✕ 退出，不显示标签栏 |
+| **标签栏 Tab Bar** | 顶层板块主导航，必须常驻，用户靠它知道自己在哪 | `MainActivity` 外壳底部三页（主页/日历/我的）悬浮液态玻璃胶囊常驻（四周留边、最大宽 400dp），单枚 `Motion.SpringLens` 弹簧滑动透镜支持点击与横向划选 + Medium 字重。模态流（复习、拼写、义项、例句、造句、翻译）全屏专注、✕ 退出，不显示标签栏 |
 | **页面指示器 Page Control** | 一排圆点一页一点；**超过约 10 个点就数不清**，改用数字/进度线 | `StageDots` 只许 total ≤10（默认 7–8 轮、掌握度 5 级合格）。自定义间隔可达 100+ 轮：total >10 时改 `ProgressLine` +「第 X / N 轮」文字。词卡进度一律进度线 + `3/42` 数字（现行做法，保持） |
 | **空状态 Empty State** | 一句话说清为什么空 + 一个按钮给第一步；一片空白不合格 | 统一 `ui.empty(icon, title, detail, action, run)`。每个空状态必须有可点的下一步（去录词/去复习/导入音频…）；纯告知型空状态（如「计划已不存在」）除外但须给返回路径。审计清单见重构计划 Phase 3 |
 
@@ -98,11 +103,11 @@
 |---|---|
 | `start(title)` / `startModal(title)` | 顶栏：返回 ← 或模态 ✕、标题 Headline（模态页统一 `CALLOUT_SIZE` Medium `INK_2` `tnum`）、可选尾部图标；内容滚动时顶栏下发丝线。模态流标题可为空（进度线即标题），正文左右/底部间距统一令牌 |
 | `largeTitle(...)` | 一级页大标题 Display 30（主页问候、日历、我的） |
-| `pin(...)` / `pinPair(secondary, primary)` | 底部固定操作区，主操作始终可达；进入动画期间有防误触武装期（`Column.arm`），键盘弹起时跟随上移不被遮挡 |
+| `pin(...)` / `pinPair(secondary, primary)` | 底部固定操作区，主操作始终可达；自动更新 `Notice.setBottomOffset` 防止提示遮挡按钮；进入动画期间有防误触武装期（`Column.arm`），键盘弹起时跟随上移不被遮挡 |
 | `group()` + `item(...)` | iOS 式内嵌分组列表：行高 ≥56、发丝分隔、涟漪+按压缩放、› 指示。行是主要导航与设置载体 |
 | `switchRow(...)` | 开关行，标签+说明两行；开关自身的触感在按下时按目标状态判定（`Feedback.pressToggle`） |
-| `primaryButton` / `secondaryButton` / `tonalButton` / `ghostButton` / `dangerButton` | 52dp 高、Medium 16sp；图标可选且与文字同居中。禁用态 alpha 0.38 且不可点；异步加载态走 `WordUi.setLoading`（禁用 + alpha 0.62 + 进行中文案 + 自动恢复原标签与图标） |
-| `textButton` / `pill` / `quietPill` / `actionPill` / `quietActionPill` / `touchChip` / `chip(...)` | 行内次级操作与小状态标签；`textButton` 触控高 48dp，`actionPill`/`quietActionPill`（36dp 视觉胶囊）与 `touchChip`（34dp 视觉筛选芯片）经 `Theme.applyInsetRipple` 保证 48dp 触控热区；`chip` 只表状态不承担主操作并启用 `tnum` |
+| 按钮四档体系（`WordUi`） | **一档主操作**：`primaryButton` / `dangerButton`（52dp 实心填充，每屏至多一个主按钮）；**二档软强调**：`tonalButton` / `actionPill`（`PRIMARY_SOFT` + `ACCENT_TEXT`）；**三档中性次要**：`secondaryButton` / `ghostButton` / `quietActionPill`（`SUNK` 或白面发丝描边）；**四档文字操作**：`textButton` / `dangerTextButton`（透明 48×48dp 最小热区）。所有按钮共享 `Motion.press`（禁用态不给按压/触感并复原缩放）、禁用 alpha 0.38 与 `WordUi.setLoading`（0.62 + 进度文案 + 自动恢复） |
+| `pill` / `quietPill` / `actionPill` / `quietActionPill` / `touchChip` / `chip(...)` | 行内次级操作与小状态标签；`pill`/`quietPill` 统一收口到 48dp 触控热区的 `actionPill`/`quietActionPill`（36dp 视觉胶囊 + `Theme.applyInsetRipple`），`touchChip` 同样 48dp 热区（34dp 视觉）；`chip` 只表状态不承担主操作并启用 `tnum` |
 | `iconButton(...)` | 48dp 无边界圆形涟漪，必须有 contentDescription |
 | `banner(...)` | 需处理状态（权限未开等）：图标+一句话+可点动作，警告色软底 |
 | `empty(...)` | 空状态，见 §5 |
@@ -154,6 +159,7 @@
 | 词卡切换 | 退出 120 / 进入 240 | 方向随答题（记得向右、忘记向下） | 切换期间防重复点击 |
 | 进度线 | 360ms | `EASE` | 数值缓动 |
 | 错误轻抖 | 260ms | `EASE` | 字段错误时一次，`Motion.shake(view)` 统一提供 |
+| 导航栏玻璃透镜 | 弹簧物理（约 270ms 落定） | 欠阻尼二阶弹簧（k=360, c=25.5） | `Motion.SpringLens`：速度耦合横向伸长（≤15%）+ 体积守恒微压 + 轻回弹，支持中途打断与横划速度交接；按压微胀 4.5% |
 
 硬规则：进入永不 ease-in；不从 scale 0 冒出（最小 0.95 起）；只动 translation/scale/alpha；高频操作（连续点卡复习、标签重 tap）不叠加装饰动画；「界面动态效果」关闭或系统动画时长为 0 时全部跳过且状态立即正确。细则与评审方法见交互 skill。
 

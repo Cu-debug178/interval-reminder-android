@@ -93,7 +93,7 @@ public final class PracticeSetupActivity extends ScreenActivity {
         ui.body.addView(opts,WordUi.lp());
 
         count=Theme.tnum(ui.type("已合并 0 个单词",Theme.T_LABEL));
-        count.setTextColor(Theme.PRIMARY);
+        count.setTextColor(Theme.ACCENT_TEXT);
         count.setPadding(ui.dp(Theme.SPACE_4),ui.dp(Theme.SPACE_16),0,ui.dp(Theme.SPACE_8));
         ui.body.addView(count,WordUi.lp());
 

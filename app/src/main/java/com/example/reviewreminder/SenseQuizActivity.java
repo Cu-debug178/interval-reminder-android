@@ -246,7 +246,7 @@ public final class SenseQuizActivity extends ScreenActivity {
         interaction.respond(chosen,isCorrect?Feedback.KNOWN:Feedback.RETRY);
         markOptions(chosen,isCorrect);
         result.setText(isCorrect?"正确":"再记一下这个义项");
-        result.setTextColor(isCorrect?Theme.PRIMARY:Theme.DANGER);
+        result.setTextColor(isCorrect?Theme.ACCENT_TEXT:Theme.DANGER);
         result.setVisibility(View.VISIBLE);
         Motion.enter(result,0,60);
         progress.set((position+1)/(float)queue.size(),true);
@@ -268,7 +268,7 @@ public final class SenseQuizActivity extends ScreenActivity {
             TextView text=(TextView)row.getChildAt(0);
             ImageView mark=(ImageView)row.getChildAt(1);
             if(isCorrect){
-                paint(row,text,mark,Theme.PRIMARY_SOFT,Theme.PRIMARY,R.drawable.ic_check);
+                paint(row,text,mark,Theme.PRIMARY_SOFT,Theme.ACCENT_TEXT,R.drawable.ic_check);
             }else if(row==chosen&&!chosenCorrect){
                 paint(row,text,mark,Theme.DANGER_SOFT,Theme.DANGER,R.drawable.ic_x);
             }else{
@@ -311,7 +311,7 @@ public final class SenseQuizActivity extends ScreenActivity {
         hero.setPadding(0,ui.dp(Theme.SPACE_40),0,0);
         FrameLayout halo=new FrameLayout(this);
         halo.setBackground(Theme.oval(Theme.PRIMARY_SOFT));
-        halo.addView(ui.icon(R.drawable.ic_circle_check,Theme.PRIMARY),new FrameLayout.LayoutParams(ui.dp(30),ui.dp(30),Gravity.CENTER));
+        halo.addView(ui.icon(R.drawable.ic_circle_check,Theme.ACCENT_TEXT),new FrameLayout.LayoutParams(ui.dp(30),ui.dp(30),Gravity.CENTER));
         hero.addView(halo,new LinearLayout.LayoutParams(ui.dp(68),ui.dp(68)));
         TextView title=ui.type("这组义项练完了",Theme.T_TITLE);
         title.setGravity(Gravity.CENTER);

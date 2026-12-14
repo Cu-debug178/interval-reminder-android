@@ -185,7 +185,7 @@ public final class CreateActivity extends ScreenActivity {
         if (!restored.isEmpty()) sentence.setSelection(restored.length());
         sentence.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
         sentence.setTypeface(Theme.SERIF);
-        sentence.setTextSize(17);
+        sentence.setTextSize(Theme.HEADLINE_SIZE);
         sentence.setHint(SpellingActivity.sansHint("用 " + english + " 写一句英文", 0));
         sentence.setGravity(Gravity.TOP | Gravity.START);
         sentence.setMinLines(3);
@@ -426,7 +426,7 @@ public final class CreateActivity extends ScreenActivity {
         LinearLayout card = ui.card();
 
         LinearLayout verdictRow = ui.row();
-        verdictRow.addView(ui.chip(ok ? "通过" : "需改进", ok ? Theme.PRIMARY_SOFT : Theme.WARN_SOFT, ok ? Theme.PRIMARY : Theme.WARN));
+        verdictRow.addView(ui.chip(ok ? "通过" : "需改进", ok ? Theme.PRIMARY_SOFT : Theme.WARN_SOFT, ok ? Theme.ACCENT_TEXT : Theme.WARN));
         card.addView(verdictRow, WordUi.lp());
         ui.gap(card, Theme.SPACE_12);
         TextView note = ui.type(tip.isEmpty() ? (ok ? "用法正确" : "请看改正建议") : tip, Theme.T_BODY);
@@ -438,7 +438,7 @@ public final class CreateActivity extends ScreenActivity {
             ui.gap(card, Theme.SPACE_8);
             TextView rewrite = ui.type(corrected, Theme.T_BODY);
             rewrite.setTypeface(Theme.SERIF);
-            rewrite.setTextSize(17);
+            rewrite.setTextSize(Theme.HEADLINE_SIZE);
             rewrite.setLineSpacing(0, 1.3f);
             rewrite.setTextIsSelectable(true);
             card.addView(rewrite, WordUi.lp());

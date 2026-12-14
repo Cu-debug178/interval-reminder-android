@@ -97,7 +97,7 @@ public final class DrawingActivity extends ScreenActivity {
                 android.graphics.drawable.LayerDrawable ring=new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{outer,inner});
                 int inset=ui.dp(6);
                 ring.setLayerInset(1,inset,inset,inset,inset);
-                s.setBackground(ring);
+                Theme.applyInsetRipple(s,ring,Theme.RIPPLE_LIGHT,ui.dp(2),ui.dp(2));
             }else{
                 android.graphics.drawable.Drawable dot=Theme.shape(this,palette[i],Theme.RADIUS_CHIP);
                 Theme.applyInsetRipple(s,dot,Theme.RIPPLE_LIGHT,ui.dp(4),ui.dp(4));

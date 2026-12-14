@@ -24,50 +24,154 @@ import android.view.View;
 import android.widget.TextView;
 
 /**
- * Design tokens for the "Paper & Ink" visual language.
+ * Centralized design tokens for the app's visual language.
  *
- * Warm paper background, near-black ink, one pine accent. Hierarchy comes from type weight,
- * size and spacing — not from borders or shadows. Every colour/size used by the UI lives here.
+ * Colour tokens default to Paper & Ink (light) and are updated atomically by {@link #apply(Context)}
+ * from {@link AppThemeStore} so every screen, card, sheet, button, icon, skeleton, Notice, and
+ * system bar stays in sync across all curated visual styles and true application-level light/dark modes.
  */
 final class Theme {
-    // ── Colour ────────────────────────────────────────────────────────────────
-    static final int BG=0xFFF6F5F1;           // paper
-    static final int SURFACE=0xFFFFFFFF;      // raised sheet / grouped list
-    static final int SUNK=0xFFEFEEE9;         // inset fills: secondary buttons, segmented track, fields on paper
-    static final int HAIRLINE=0xFFE6E4DE;     // dividers, field outlines
-    static final int INK=0xFF1B2220;          // primary text
-    static final int INK_2=0xFF59625E;        // secondary text
-    static final int INK_3=0xFF959B97;        // tertiary text, placeholders, inactive icons
-    static final int PRIMARY=0xFF1F5A4C;      // pine — the only accent
-    static final int PRIMARY_PRESSED=0xFF184A3E;
-    static final int PRIMARY_SOFT=0xFFE4EEE9; // tonal fills, selected states
-    static final int PRIMARY_TINT=0xFF6E9C8F; // heatmap mid, progress track hints
-    static final int DANGER=0xFFB0503A;       // terracotta
-    static final int DANGER_SOFT=0xFFF6E8E3;
-    static final int WARN=0xFF8A5F17;
-    static final int WARN_SOFT=0xFFF7EEDB;
-    static final int SCRIM=0x66141A18;
-    static final int BADGE_SCRIM=0xB31B2220;  // dark disc behind thumbnail close icon
-    static final int SKELETON=0xFFECEAE4;     // static placeholder block for body lines
-    static final int SKELETON_STRONG=0xFFE2DFD8; // static placeholder block for headwords/chips
+    // ── Colour (dynamically resolved per active AppTheme + light/dark mode) ───
+    static boolean DARK=false;
+    static int BG=0xFFF6F5F1;           // paper
+    static int SURFACE=0xFFFFFFFF;      // raised sheet / grouped list
+    static int SUNK=0xFFEFEEE9;         // inset fills: secondary buttons, segmented track, fields on paper
+    static int HAIRLINE=0xFFE6E4DE;     // dividers, field outlines
+    static int INK=0xFF1B2220;          // primary text
+    static int INK_2=0xFF525B57;        // secondary text
+    static int INK_3=0xFF6A726E;        // tertiary text, placeholders, inactive icons
+    static int PRIMARY=0xFF1F5A4C;      // pine — primary accent
+    static int PRIMARY_PRESSED=0xFF184A3E;
+    static int PRIMARY_SOFT=0xFFE4EEE9; // tonal fills, selected states
+    static int PRIMARY_TINT=0xFF6E9C8F; // heatmap mid, progress track hints
+    static int ACCENT_TEXT=0xFF1F5A4C;  // high-contrast accent ink for tonal pills, links, and text buttons
+    static int ON_PRIMARY=0xFFFFFFFF;   // text/icons on PRIMARY or DANGER fills
+    static int DANGER=0xFFA6442E;       // terracotta
+    static int DANGER_SOFT=0xFFF6E8E3;
+    static int WARN=0xFF8A5F17;
+    static int WARN_SOFT=0xFFF7EEDB;
+    static int SCRIM=0x66141A18;
+    static int BADGE_SCRIM=0xB31B2220;  // dark disc behind thumbnail close icon
+    static int SKELETON=0xFFECEAE4;     // static placeholder block for body lines
+    static int SKELETON_STRONG=0xFFE2DFD8; // static placeholder block for headwords/chips
 
-    // Dark ink Notice capsule colours.
-    static final int NOTICE_BG=0xF21B2220;
-    static final int NOTICE_FG=BG;
-    static final int NOTICE_OK_ICON=0xFF9FD3BF;
-    static final int NOTICE_ERR_ICON=0xFFF2A28F;
+    // Notice capsule colours (dark ink on light paper; elevated slate ink on dark surfaces).
+    static int NOTICE_BG=0xF21B2220;
+    static int NOTICE_FG=0xFFF6F5F1;
+    static int NOTICE_OK_ICON=0xFF9FD3BF;
+    static int NOTICE_ERR_ICON=0xFFF2A28F;
+
+    // Single-layer liquid glass tokens for the floating bottom tab bar (operation layer only).
+    static int GLASS_BG=0xDBFFFFFF;
+    static int GLASS_SHEEN_TOP=0x8FFFFFFF;
+    static int GLASS_HIGHLIGHT=0xE6FFFFFF;
+    static int GLASS_BORDER=0x171B2220;
+    static int GLASS_SHADOW=0x2E1B2220;
+    static int GLASS_LENS_BG=0xEBE4EEE9;
+    static int GLASS_LENS_SHEEN=0x8CFFFFFF;
+    static int GLASS_LENS_STROKE=0x241F5A4C;
 
     // Content visualization palettes (registered here rather than scattered in Views; not UI accents).
     /** Mind-map branch palette: Pine, Slate Blue, Terracotta, Ochre, Plum. */
-    static final int[] BRANCH_INK={PRIMARY,0xFF33648B,DANGER,WARN,0xFF6B4E71};
-    static final int[] BRANCH_SOFT={PRIMARY_SOFT,0xFFE5EEF5,DANGER_SOFT,WARN_SOFT,0xFFF0EBF2};
-    static final int MAP_SHADOW=0x121B2220;
+    static int[] BRANCH_INK={PRIMARY,0xFF33648B,DANGER,WARN,0xFF6B4E71};
+    static int[] BRANCH_SOFT={PRIMARY_SOFT,0xFFE5EEF5,DANGER_SOFT,WARN_SOFT,0xFFF0EBF2};
+    static int MAP_SHADOW=0x121B2220;
     /** Drawing sketch pen colours (purple retained as a content pen ink). */
     static final int DRAW_PURPLE=0xFF7A5DA8;
-    static final int[] DRAW_PALETTE={INK,PRIMARY,DANGER,DRAW_PURPLE};
+    static int[] DRAW_PALETTE={INK,PRIMARY,DANGER,DRAW_PURPLE};
+
+    /** Ripple colours: ink wash on light surfaces, light wash on dark/filled surfaces. */
+    static int RIPPLE_LIGHT=0x161B2220, RIPPLE_DARK=0x38FFFFFF, RIPPLE_ACCENT=0x241F5A4C, RIPPLE_DANGER=0x22A6442E;
 
     /** @deprecated aliases kept for older call sites. */
-    static final int MUTED=INK_3, BORDER=HAIRLINE;
+    static int MUTED=INK_3, BORDER=HAIRLINE;
+
+    static void apply(Context c){
+        AppTheme theme=AppThemeStore.load(c);
+        boolean dark=theme.resolveDark(AppThemeStore.isSystemNight(c));
+        applyPalette(AppTheme.paletteFor(theme.style,dark));
+    }
+
+    static void applyPalette(AppTheme.Palette p){
+        if(p==null)return;
+        DARK=p.dark;
+        BG=p.bg;
+        SURFACE=p.surface;
+        SUNK=p.sunk;
+        HAIRLINE=p.hairline;
+        INK=p.ink;
+        INK_2=p.ink2;
+        INK_3=p.ink3;
+        PRIMARY=p.primary;
+        PRIMARY_PRESSED=p.primaryPressed;
+        PRIMARY_SOFT=p.primarySoft;
+        PRIMARY_TINT=p.primaryTint;
+        ACCENT_TEXT=p.dark?p.primaryTint:p.primary;
+        ON_PRIMARY=p.onPrimary;
+        DANGER=p.danger;
+        DANGER_SOFT=p.dangerSoft;
+        WARN=p.warn;
+        WARN_SOFT=p.warnSoft;
+        SCRIM=p.scrim;
+        RIPPLE_LIGHT=p.rippleLight;
+        RIPPLE_DARK=p.rippleDark;
+        RIPPLE_ACCENT=p.rippleAccent;
+        RIPPLE_DANGER=alpha(p.danger,p.dark?0.24f:0.14f);
+        MUTED=INK_3;
+        BORDER=HAIRLINE;
+
+        if(p.dark){
+            SKELETON=p.sunk;
+            SKELETON_STRONG=p.hairline;
+            NOTICE_BG=alpha(p.sunk,0.96f);
+            NOTICE_FG=p.ink;
+            NOTICE_OK_ICON=p.primaryTint;
+            NOTICE_ERR_ICON=0xFFF2A28F;
+            GLASS_BG=alpha(p.surface,0.85f);
+            GLASS_SHEEN_TOP=alpha(0xFFFFFFFF,0.10f);
+            GLASS_HIGHLIGHT=alpha(0xFFFFFFFF,0.22f);
+            GLASS_BORDER=alpha(0xFFFFFFFF,0.13f);
+            GLASS_SHADOW=0x8C000000;
+            GLASS_LENS_BG=alpha(p.primarySoft,0.95f);
+            GLASS_LENS_SHEEN=alpha(0xFFFFFFFF,0.10f);
+            GLASS_LENS_STROKE=alpha(p.primaryTint,0.30f);
+            BRANCH_INK=new int[]{p.primaryTint,0xFF73B2CE,p.danger,p.warn,0xFFB896C4};
+            BRANCH_SOFT=new int[]{p.primarySoft,0xFF1E323D,p.dangerSoft,p.warnSoft,0xFF2E2233};
+            MAP_SHADOW=0x38000000;
+            DRAW_PALETTE=new int[]{p.ink,p.primaryTint,p.danger,0xFFA78BD4};
+        }else{
+            SKELETON=blend(p.sunk,p.hairline,0.35f);
+            SKELETON_STRONG=blend(p.hairline,p.ink,0.04f);
+            NOTICE_BG=alpha(p.ink,0.95f);
+            NOTICE_FG=p.bg;
+            NOTICE_OK_ICON=0xFF9FD3BF;
+            NOTICE_ERR_ICON=0xFFF2A28F;
+            GLASS_BG=alpha(p.surface,0.86f);
+            GLASS_SHEEN_TOP=alpha(0xFFFFFFFF,0.56f);
+            GLASS_HIGHLIGHT=alpha(0xFFFFFFFF,0.90f);
+            GLASS_BORDER=alpha(p.ink,0.09f);
+            GLASS_SHADOW=alpha(p.ink,0.18f);
+            GLASS_LENS_BG=alpha(p.primarySoft,0.92f);
+            GLASS_LENS_SHEEN=alpha(0xFFFFFFFF,0.56f);
+            GLASS_LENS_STROKE=alpha(p.primary,0.14f);
+            BRANCH_INK=new int[]{p.primary,0xFF33648B,p.danger,p.warn,0xFF6B4E71};
+            BRANCH_SOFT=new int[]{p.primarySoft,0xFFE5EEF5,p.dangerSoft,p.warnSoft,0xFFF0EBF2};
+            MAP_SHADOW=0x121B2220;
+            DRAW_PALETTE=new int[]{p.ink,p.primary,p.danger,DRAW_PURPLE};
+        }
+    }
+
+    static String signature(Context c){
+        return AppThemeStore.signature(c);
+    }
+
+    private static int blend(int a,int b,float ratio){
+        float inv=1f-ratio;
+        int r=(int)(Color.red(a)*inv+Color.red(b)*ratio+.5f);
+        int g=(int)(Color.green(a)*inv+Color.green(b)*ratio+.5f);
+        int bl=(int)(Color.blue(a)*inv+Color.blue(b)*ratio+.5f);
+        return Color.rgb(Math.max(0,Math.min(255,r)),Math.max(0,Math.min(255,g)),Math.max(0,Math.min(255,bl)));
+    }
 
     // ── Space (dp) ────────────────────────────────────────────────────────────
     static final int SPACE_2=2,SPACE_4=4,SPACE_6=6,SPACE_8=8,SPACE_12=12,SPACE_16=16,SPACE_20=20,SPACE_24=24,SPACE_32=32,SPACE_40=40,SPACE_48=48;
@@ -76,7 +180,9 @@ final class Theme {
 
     // ── Shape (dp) ────────────────────────────────────────────────────────────
     // Stepped up one notch vs circular arcs because continuous-curvature corners read slightly squarer.
-    static final int RADIUS_CARD=20,RADIUS_GROUP=18,RADIUS_BUTTON=16,RADIUS_FIELD=14,RADIUS_CHIP=12,RADIUS_SHEET=26,RADIUS_SKELETON=6;
+    static final int RADIUS_CARD=20,RADIUS_GROUP=18,RADIUS_BUTTON=16,RADIUS_FIELD=14,RADIUS_CHIP=12,RADIUS_SHEET=26,RADIUS_SKELETON=6,RADIUS_NAV=30;
+    /** Padding inside the floating glass tab bar; concentric inner lens radius = RADIUS_NAV - NAV_INSET. */
+    static final int NAV_INSET=5;
 
     // ── Size (dp) ─────────────────────────────────────────────────────────────
     static final int BUTTON_HEIGHT=52,BUTTON_SMALL=36,ROW_HEIGHT=56,TOP_BAR=56,ICON=22,ICON_SMALL=18,TOUCH=48;
@@ -157,6 +263,16 @@ final class Theme {
         return new SquircleDrawable(color,dp(c,radiusDp),0,0,true,radiusDp>6f);
     }
 
+    /**
+     * Single-layer liquid glass surface (translucent fill + top specular sheen + crisp rim +
+     * subtle outer edge) built on the shared G2 squircle contour. Operation layer only; never used
+     * on content cards. All shaders and paths are prepared in {@code onBoundsChange} so drawing
+     * allocates nothing and stays crisp in both hardware and software rendering.
+     */
+    static Drawable glassCapsule(Context c,int fillColor,int sheenTop,int borderColor,int topHighlight,float radiusDp){
+        return new GlassDrawable(fillColor,sheenTop,borderColor,topHighlight,dp(c,radiusDp),Math.max(1,dp(c,1f)));
+    }
+
     /** Field background: hairline at rest, pine outline when focused. */
     static Drawable fieldBackground(Context c,int fill){
         StateListDrawable s=new StateListDrawable();
@@ -172,9 +288,6 @@ final class Theme {
         s.addState(new int[]{},shape(c,fill,RADIUS_FIELD,DANGER,1.25f));
         return s;
     }
-
-    /** Ripple colours: ink wash on light surfaces, white wash on filled pine/terracotta. */
-    static final int RIPPLE_LIGHT=0x161B2220, RIPPLE_DARK=0x38FFFFFF, RIPPLE_ACCENT=0x241F5A4C, RIPPLE_DANGER=0x22B0503A;
 
     static void applyRipple(View v,Drawable background){applyRipple(v,background,RIPPLE_LIGHT);}
 
@@ -221,6 +334,102 @@ final class Theme {
     }
 
     static int alpha(int color,float a){return (color&0x00FFFFFF)|(((int)(a*255)&0xFF)<<24);}
+
+    /** Builds the shared G2 continuous-curvature squircle path into {@code path} for custom Views (e.g. CardSurfaceView). */
+    static void buildSquirclePath(Path path,float l,float t,float r,float b,float radiusPx,boolean topOnly,boolean smooth,RectF scratchArc){
+        SquircleDrawable.buildPath(path,l,t,r,b,radiusPx,topOnly,smooth,scratchArc);
+    }
+
+    /**
+     * Single-layer liquid glass capsule drawable using the shared G2 continuous-curvature path.
+     * Simulates translucent glass depth via Android colour/gradient tokens (no live blur):
+     * translucent base fill, gentle top-down specular wash, outer hairline border for light-on-light
+     * legibility, and an inner top specular rim catch-light.
+     */
+    static final class GlassDrawable extends Drawable {
+        private final int fillColor,sheenTop,borderColor,topHighlight;
+        private final float radiusPx,strokePx;
+        private final Paint fillPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint sheenPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint borderPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint highlightPaint=new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path fillPath=new Path();
+        private final Path borderPath=new Path();
+        private final Path highlightPath=new Path();
+        private final RectF arcRect=new RectF();
+        private int alpha=255;
+
+        GlassDrawable(int fillColor,int sheenTop,int borderColor,int topHighlight,float radiusPx,float strokePx){
+            this.fillColor=fillColor;
+            this.sheenTop=sheenTop;
+            this.borderColor=borderColor;
+            this.topHighlight=topHighlight;
+            this.radiusPx=Math.max(0f,radiusPx);
+            this.strokePx=Math.max(1f,strokePx);
+            fillPaint.setStyle(Paint.Style.FILL);
+            sheenPaint.setStyle(Paint.Style.FILL);
+            borderPaint.setStyle(Paint.Style.STROKE);
+            borderPaint.setStrokeWidth(this.strokePx);
+            highlightPaint.setStyle(Paint.Style.STROKE);
+            highlightPaint.setStrokeWidth(this.strokePx);
+        }
+
+        @Override protected void onBoundsChange(Rect b){
+            super.onBoundsChange(b);
+            if(b.isEmpty())return;
+            SquircleDrawable.buildPath(fillPath,b.left,b.top,b.right,b.bottom,radiusPx,false,true,arcRect);
+            float outerInset=strokePx*0.5f;
+            SquircleDrawable.buildPath(borderPath,b.left+outerInset,b.top+outerInset,b.right-outerInset,b.bottom-outerInset,Math.max(0f,radiusPx-outerInset),false,true,arcRect);
+            float innerInset=strokePx*1.35f;
+            SquircleDrawable.buildPath(highlightPath,b.left+innerInset,b.top+innerInset,b.right-innerInset,b.bottom-innerInset,Math.max(0f,radiusPx-innerInset),false,true,arcRect);
+            float h=Math.max(1f,b.height());
+            sheenPaint.setShader(new android.graphics.LinearGradient(
+                0f,b.top,0f,b.top+h*0.48f,
+                sheenTop,Color.TRANSPARENT,android.graphics.Shader.TileMode.CLAMP));
+            highlightPaint.setShader(new android.graphics.LinearGradient(
+                0f,b.top,0f,b.top+h*0.55f,
+                topHighlight,Color.TRANSPARENT,android.graphics.Shader.TileMode.CLAMP));
+        }
+
+        @Override public void draw(Canvas canvas){
+            if(getBounds().isEmpty())return;
+            fillPaint.setColor(fillColor);
+            fillPaint.setAlpha((Color.alpha(fillColor)*alpha)/255);
+            canvas.drawPath(fillPath,fillPaint);
+            if(Color.alpha(sheenTop)>0){
+                sheenPaint.setAlpha(alpha);
+                canvas.drawPath(fillPath,sheenPaint);
+            }
+            if(Color.alpha(borderColor)>0){
+                borderPaint.setColor(borderColor);
+                borderPaint.setAlpha((Color.alpha(borderColor)*alpha)/255);
+                canvas.drawPath(borderPath,borderPaint);
+            }
+            if(Color.alpha(topHighlight)>0){
+                highlightPaint.setAlpha(alpha);
+                canvas.drawPath(highlightPath,highlightPaint);
+            }
+        }
+
+        @Override public void setAlpha(int alpha){this.alpha=Math.max(0,Math.min(255,alpha));invalidateSelf();}
+        @Override public void setColorFilter(ColorFilter colorFilter){
+            fillPaint.setColorFilter(colorFilter);
+            sheenPaint.setColorFilter(colorFilter);
+            borderPaint.setColorFilter(colorFilter);
+            highlightPaint.setColorFilter(colorFilter);
+            invalidateSelf();
+        }
+        @Override public int getOpacity(){return PixelFormat.TRANSLUCENT;}
+
+        @Override public void getOutline(Outline outline){
+            Rect b=getBounds();
+            if(b.isEmpty())return;
+            float r=Math.min(radiusPx,Math.min(b.width()*0.5f,b.height()*0.5f));
+            outline.setRoundRect(b,r);
+            // Solid shadow alpha keeps hardware elevation shadow soft and evenly distributed.
+            outline.setAlpha(0.92f*(alpha/255f));
+        }
+    }
 
     /**
      * Continuous-curvature (squircle) rounded rectangle drawable with ~60% corner smoothing.

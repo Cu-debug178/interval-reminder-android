@@ -296,7 +296,7 @@ public final class RelationActivity extends ScreenActivity {
         LinearLayout top=ui.row();
         FrameLayout badge=new FrameLayout(this);
         badge.setBackground(Theme.oval(Theme.PRIMARY_SOFT));
-        badge.addView(ui.icon(R.drawable.ic_layers,Theme.PRIMARY),new FrameLayout.LayoutParams(ui.dp(18),ui.dp(18),Gravity.CENTER));
+        badge.addView(ui.icon(R.drawable.ic_layers,Theme.ACCENT_TEXT),new FrameLayout.LayoutParams(ui.dp(18),ui.dp(18),Gravity.CENTER));
         LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(ui.dp(36),ui.dp(36));
         bp.rightMargin=ui.dp(Theme.SPACE_12);
         top.addView(badge,bp);

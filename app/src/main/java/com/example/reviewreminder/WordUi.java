@@ -27,10 +27,6 @@ import android.widget.*;
  *   optional pinned {@link #footer} for the page's primary action
  */
 final class WordUi {
-    /** @deprecated Prefer Theme.*; kept as aliases for call sites. */
-    static final int INK=Theme.INK,GREEN=Theme.PRIMARY,BG=Theme.BG,MUTED=Theme.INK_3;
-    static final int PAPER=Theme.SURFACE,LINE=Theme.HAIRLINE,ACCENT=Theme.PRIMARY,SOFT=Theme.PRIMARY_SOFT;
-
     final Activity a;
     /** Scrolling page content. */
     LinearLayout body;
@@ -98,6 +94,7 @@ final class WordUi {
         footer.removeAllViews();
         for(int i=0;i<views.length;i++){if(i>0)gap(footer,Theme.SPACE_8);footer.addView(views[i],lp());}
         footer.setVisibility(views.length==0?View.GONE:View.VISIBLE);
+        Notice.setBottomOffset(a,views.length==0?0:Theme.BUTTON_HEIGHT+Theme.SPACE_32);
         armFooter();
     }
     /** Two actions side by side in the footer: secondary left, primary right. */
@@ -105,6 +102,7 @@ final class WordUi {
         footer.removeAllViews();LinearLayout r=row();
         LinearLayout.LayoutParams l=new LinearLayout.LayoutParams(0,-2,1);l.rightMargin=dp(Theme.SPACE_8);r.addView(secondary,l);
         r.addView(primary,new LinearLayout.LayoutParams(0,-2,1.4f));footer.addView(r,lp());footer.setVisibility(View.VISIBLE);
+        Notice.setBottomOffset(a,Theme.BUTTON_HEIGHT+Theme.SPACE_32);
         armFooter();
     }
     /**
@@ -117,13 +115,35 @@ final class WordUi {
     void systemBars(){systemBars(a);}
 
     static void systemBars(Activity a){
-        a.getWindow().setStatusBarColor(Theme.BG);
-        a.getWindow().setNavigationBarColor(Theme.BG);
-        int flags=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-        if(android.os.Build.VERSION.SDK_INT>=26)flags|=0x10;
-        View decor=a.getWindow().getDecorView();
+        android.view.Window w=a.getWindow();
+        w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        w.setStatusBarColor(Theme.BG);
+        w.setNavigationBarColor(Theme.BG);
+        int flags=Theme.DARK?0:(View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|(android.os.Build.VERSION.SDK_INT>=26?0x10:0));
+        View decor=w.getDecorView();
         decor.setSystemUiVisibility(flags);
-        // Keep Paper & Ink light surfaces from being inverted by OEM force-dark when system dark mode is on.
+        // Keep our own curated light & dark palettes from being double-inverted by OEM force-dark.
+        if(android.os.Build.VERSION.SDK_INT>=29)decor.setForceDarkAllowed(false);
+    }
+
+    /** Edge-to-edge transparent system bars with icon contrast matched to the underlying surface. */
+    static void edgeToEdgeSystemBars(Activity a,boolean darkSurface){
+        android.view.Window w=a.getWindow();
+        w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+        w.setStatusBarColor(Color.TRANSPARENT);
+        w.setNavigationBarColor(Color.TRANSPARENT);
+        if(android.os.Build.VERSION.SDK_INT>=29){
+            w.setNavigationBarContrastEnforced(false);
+        }
+        int flags=View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            |View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            |View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+        if(!darkSurface){
+            flags|=View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+            if(android.os.Build.VERSION.SDK_INT>=26)flags|=0x10;
+        }
+        View decor=w.getDecorView();
+        decor.setSystemUiVisibility(flags);
         if(android.os.Build.VERSION.SDK_INT>=29)decor.setForceDarkAllowed(false);
     }
 
@@ -244,7 +264,7 @@ final class WordUi {
         }else r.setText(label);
         r.setTextSize(16);
         r.setTypeface(Theme.REGULAR);
-        r.setTextColor(new ColorStateList(new int[][]{{android.R.attr.state_checked},{}},new int[]{Theme.PRIMARY,Theme.INK}));
+        r.setTextColor(new ColorStateList(new int[][]{{android.R.attr.state_checked},{}},new int[]{Theme.ACCENT_TEXT,Theme.INK}));
         r.setButtonDrawable(null);
         r.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
         int minHeight=dp(hasDetail?64:Theme.ROW_HEIGHT);r.setMinHeight(minHeight);r.setMinimumHeight(minHeight);
@@ -253,7 +273,7 @@ final class WordUi {
         int size=dp(20);
         GradientDrawable ring=Theme.oval(Color.TRANSPARENT);
         ring.setStroke(Math.max(1,dp(1.5f)),Theme.alpha(Theme.INK_3,.7f));
-        Drawable tick=a.getDrawable(R.drawable.ic_check).mutate();tick.setTint(Color.WHITE);
+        Drawable tick=a.getDrawable(R.drawable.ic_check).mutate();tick.setTint(Theme.ON_PRIMARY);
         LayerDrawable filled=new LayerDrawable(new Drawable[]{Theme.oval(Theme.PRIMARY),tick});
         int inset=dp(4);filled.setLayerInset(1,inset,inset,inset,inset);
         StateListDrawable mark=new StateListDrawable();
@@ -282,7 +302,7 @@ final class WordUi {
         c.setButtonDrawable(null);
         int size=dp(20);
         Drawable box=Theme.shape(a,Color.TRANSPARENT,5,Theme.alpha(Theme.INK_3,.7f),1.5f);
-        Drawable tick=a.getDrawable(R.drawable.ic_check).mutate();tick.setTint(Color.WHITE);
+        Drawable tick=a.getDrawable(R.drawable.ic_check).mutate();tick.setTint(Theme.ON_PRIMARY);
         LayerDrawable filled=new LayerDrawable(new Drawable[]{Theme.shape(a,Theme.PRIMARY,5),tick});
         int inset=dp(3);filled.setLayerInset(1,inset,inset,inset,inset);
         StateListDrawable mark=new StateListDrawable();
@@ -303,30 +323,35 @@ final class WordUi {
         return c;
     }
 
-    // ── Buttons ───────────────────────────────────────────────────────────────
+    // ── Buttons (4-tier unified hierarchy; all interactive targets ≥48dp) ────
+    // Tier 1: primaryButton / dangerButton — filled accent or terracotta (at most 1 primary per screen)
+    // Tier 2: tonalButton / actionPill     — soft accent fill + high-contrast accent ink
+    // Tier 3: secondaryButton / ghostButton / quietActionPill — neutral sunk or hairline surface
+    // Tier 4: textButton / dangerTextButton — transparent 48dp text action
     /** Backward-compatible: primary=true → filled; false → quiet secondary. */
     Button button(String title,boolean primary,View.OnClickListener action){return primary?primaryButton(title,action):secondaryButton(title,action);}
 
-    Button primaryButton(String title,View.OnClickListener action){return styled(title,Theme.PRIMARY,Color.WHITE,Theme.RIPPLE_DARK,0,action);}
-    Button primaryButton(String title,int icon,View.OnClickListener action){return styled(title,Theme.PRIMARY,Color.WHITE,Theme.RIPPLE_DARK,icon,action);}
+    Button primaryButton(String title,View.OnClickListener action){return styled(title,Theme.PRIMARY,Theme.ON_PRIMARY,Theme.RIPPLE_DARK,0,action);}
+    Button primaryButton(String title,int icon,View.OnClickListener action){return styled(title,Theme.PRIMARY,Theme.ON_PRIMARY,Theme.RIPPLE_DARK,icon,action);}
     /** Quiet filled button on paper (sunk fill, ink text). */
     Button secondaryButton(String title,View.OnClickListener action){return styled(title,Theme.SUNK,Theme.INK,Theme.RIPPLE_LIGHT,0,action);}
     Button secondaryButton(String title,int icon,View.OnClickListener action){return styled(title,Theme.SUNK,Theme.INK,Theme.RIPPLE_LIGHT,icon,action);}
-    /** Pine-tinted button for positive secondary actions. */
-    Button tonalButton(String title,int icon,View.OnClickListener action){return styled(title,Theme.PRIMARY_SOFT,Theme.PRIMARY,Theme.RIPPLE_ACCENT,icon,action);}
-    /** Outline button for use on white surfaces. */
+    /** Accent-tinted button for positive secondary actions. */
+    Button tonalButton(String title,View.OnClickListener action){return tonalButton(title,0,action);}
+    Button tonalButton(String title,int icon,View.OnClickListener action){return styled(title,Theme.PRIMARY_SOFT,Theme.ACCENT_TEXT,Theme.RIPPLE_ACCENT,icon,action);}
+    /** Outline button for use on card surfaces. */
     Button ghostButton(String title,View.OnClickListener action){
         Button b=styled(title,Theme.SURFACE,Theme.INK,Theme.RIPPLE_LIGHT,0,action);
         Theme.applyRipple(b,Theme.shape(a,Theme.SURFACE,Theme.RADIUS_BUTTON,Theme.HAIRLINE,1),Theme.RIPPLE_LIGHT);
         return b;
     }
     /** Destructive confirmation (filled terracotta). */
-    Button dangerButton(String title,View.OnClickListener action){return styled(title,Theme.DANGER,Color.WHITE,Theme.RIPPLE_DARK,0,action);}
+    Button dangerButton(String title,View.OnClickListener action){return styled(title,Theme.DANGER,Theme.ON_PRIMARY,Theme.RIPPLE_DARK,0,action);}
 
     Button textButton(String title,View.OnClickListener action){
         Button b=new Btn(a);
-        b.setText(title);b.setAllCaps(false);b.setTextSize(Theme.BODY_SIZE);b.setTextColor(Theme.PRIMARY);b.setTypeface(Theme.MEDIUM);
-        b.setMinHeight(dp(Theme.TOUCH));b.setMinimumHeight(dp(Theme.TOUCH));b.setMinWidth(0);b.setMinimumWidth(0);
+        b.setText(title);b.setAllCaps(false);b.setTextSize(Theme.BODY_SIZE);b.setTextColor(Theme.ACCENT_TEXT);b.setTypeface(Theme.MEDIUM);
+        b.setMinHeight(dp(Theme.TOUCH));b.setMinimumHeight(dp(Theme.TOUCH));b.setMinWidth(dp(Theme.TOUCH));b.setMinimumWidth(dp(Theme.TOUCH));
         b.setPadding(dp(Theme.SPACE_12),0,dp(Theme.SPACE_12),0);
         b.setBackground(Theme.shape(a,Color.TRANSPARENT,Theme.RADIUS_CHIP));Theme.applyRipple(b,b.getBackground(),Theme.RIPPLE_ACCENT);
         b.setStateListAnimator(null);b.setElevation(0);
@@ -334,39 +359,31 @@ final class WordUi {
     }
     Button dangerTextButton(String title,View.OnClickListener action){Button b=textButton(title,action);b.setTextColor(Theme.DANGER);Theme.applyRipple(b,Theme.shape(a,Color.TRANSPARENT,Theme.RADIUS_CHIP),Theme.RIPPLE_DANGER);return b;}
 
-    /** Compact tonal pill (36dp) for inline row actions like “任意复习”. */
-    Button pill(String title,int icon,View.OnClickListener action){
-        Button b=styled(title,Theme.PRIMARY_SOFT,Theme.PRIMARY,Theme.RIPPLE_ACCENT,icon,action);
-        b.setTextSize(Theme.CALLOUT_SIZE);b.setMinHeight(dp(Theme.BUTTON_SMALL));b.setMinimumHeight(dp(Theme.BUTTON_SMALL));
-        b.setPadding(dp(Theme.SPACE_12),0,dp(icon==0?Theme.SPACE_12:Theme.SPACE_16),0);
-        Theme.applyRipple(b,Theme.shape(a,Theme.PRIMARY_SOFT,Theme.BUTTON_SMALL/2f),Theme.RIPPLE_ACCENT);
-        if(icon!=0)setIcon(b,icon,Theme.PRIMARY,16);
-        return b;
-    }
-    /** Neutral pill (sunk fill, ink text). */
-    Button quietPill(String title,int icon,View.OnClickListener action){
-        Button b=pill(title,icon,action);b.setTextColor(Theme.INK);
-        Theme.applyRipple(b,Theme.shape(a,Theme.SUNK,Theme.BUTTON_SMALL/2f),Theme.RIPPLE_LIGHT);
-        if(icon!=0)setIcon(b,icon,Theme.INK_2,16);
-        return b;
-    }
+    /** Compact tonal pill (36dp visual surface inside a full 48dp touch target). */
+    Button pill(String title,int icon,View.OnClickListener action){return actionPill(title,icon,action);}
+    /** Neutral pill (36dp visual surface inside a full 48dp touch target). */
+    Button quietPill(String title,int icon,View.OnClickListener action){return quietActionPill(title,icon,action);}
     /**
      * Compact 36dp visual tonal pill with a full 48dp touch height (via vertical background inset).
      * Use WRAP_CONTENT height in layout params so the 48dp touch target stays intact.
      */
     Button actionPill(String title,int icon,View.OnClickListener action){
-        Button b=pill(title,icon,action);
+        Button b=styled(title,Theme.PRIMARY_SOFT,Theme.ACCENT_TEXT,Theme.RIPPLE_ACCENT,icon,action);
+        b.setTextSize(Theme.CALLOUT_SIZE);
         b.setMinHeight(dp(Theme.TOUCH));b.setMinimumHeight(dp(Theme.TOUCH));
+        b.setPadding(dp(Theme.SPACE_12),0,dp(icon==0?Theme.SPACE_12:Theme.SPACE_16),0);
         int inset=dp((Theme.TOUCH-Theme.BUTTON_SMALL)/2f);
         Theme.applyInsetRipple(b,Theme.shape(a,Theme.PRIMARY_SOFT,Theme.BUTTON_SMALL/2f),Theme.RIPPLE_ACCENT,0,inset);
+        if(icon!=0)setIcon(b,icon,Theme.ACCENT_TEXT,16);
         return b;
     }
     /** Compact 36dp visual neutral pill with a full 48dp touch height (via vertical background inset). */
     Button quietActionPill(String title,int icon,View.OnClickListener action){
-        Button b=quietPill(title,icon,action);
-        b.setMinHeight(dp(Theme.TOUCH));b.setMinimumHeight(dp(Theme.TOUCH));
+        Button b=actionPill(title,icon,action);
+        b.setTextColor(Theme.INK);
         int inset=dp((Theme.TOUCH-Theme.BUTTON_SMALL)/2f);
         Theme.applyInsetRipple(b,Theme.shape(a,Theme.SUNK,Theme.BUTTON_SMALL/2f),Theme.RIPPLE_LIGHT,0,inset);
+        if(icon!=0)setIcon(b,icon,Theme.INK_2,16);
         return b;
     }
 
@@ -410,8 +427,12 @@ final class WordUi {
         b.setCompoundDrawables(d,null,null,null);b.setCompoundDrawablePadding(dp(Theme.SPACE_8));
     }
 
-    /** Disabled controls fade back instead of changing colour. */
-    static void enable(View v,boolean on){v.setEnabled(on);v.setAlpha(on?1f:.38f);}
+    /** Disabled controls fade back instead of changing colour; resets any mid-press scale cleanly. */
+    static void enable(View v,boolean on){
+        if(!on){v.animate().cancel();v.setScaleX(1f);v.setScaleY(1f);}
+        v.setEnabled(on);
+        v.setAlpha(on?1f:.38f);
+    }
 
     /**
      * Unified async button loading state: disables immediately to prevent duplicate submissions,
@@ -656,7 +677,7 @@ final class WordUi {
     /** Inline banner for state the user should act on (warning) or know about (info). */
     LinearLayout banner(int icon,String message,boolean warning,View.OnClickListener click){
         LinearLayout b=row();b.setMinimumHeight(dp(Theme.TOUCH));b.setPadding(dp(Theme.SPACE_16),dp(Theme.SPACE_12),dp(Theme.SPACE_12),dp(Theme.SPACE_12));
-        int fill=warning?Theme.WARN_SOFT:Theme.PRIMARY_SOFT,fg=warning?Theme.WARN:Theme.PRIMARY;
+        int fill=warning?Theme.WARN_SOFT:Theme.PRIMARY_SOFT,fg=warning?Theme.WARN:Theme.ACCENT_TEXT;
         b.setBackground(Theme.shape(a,fill,Theme.RADIUS_GROUP));
         if(icon!=0){ImageView i=icon(icon,fg);LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(dp(Theme.ICON_SMALL),dp(Theme.ICON_SMALL));ip.rightMargin=dp(Theme.SPACE_12);b.addView(i,ip);}
         TextView t=Theme.tnum(type(message,Theme.T_CALLOUT));t.setTextColor(fg);b.addView(t,weight());
@@ -668,12 +689,13 @@ final class WordUi {
     LinearLayout empty(int icon,String title,String detail,String action,View.OnClickListener run){
         LinearLayout box=col();box.setGravity(Gravity.CENTER_HORIZONTAL);box.setPadding(dp(Theme.SPACE_24),dp(Theme.SPACE_32),dp(Theme.SPACE_24),dp(Theme.SPACE_24));
         box.setBackground(Theme.shape(a,Theme.SURFACE,Theme.RADIUS_CARD));
-        if(icon!=0){FrameLayout halo=new FrameLayout(a);halo.setBackground(Theme.oval(Theme.PRIMARY_SOFT));ImageView i=icon(icon,Theme.PRIMARY);FrameLayout.LayoutParams ip=new FrameLayout.LayoutParams(dp(24),dp(24),Gravity.CENTER);halo.addView(i,ip);box.addView(halo,new LinearLayout.LayoutParams(dp(52),dp(52)));gap(box,Theme.SPACE_16);}
+        if(icon!=0){FrameLayout halo=new FrameLayout(a);halo.setBackground(Theme.oval(Theme.PRIMARY_SOFT));ImageView i=icon(icon,Theme.ACCENT_TEXT);FrameLayout.LayoutParams ip=new FrameLayout.LayoutParams(dp(24),dp(24),Gravity.CENTER);halo.addView(i,ip);box.addView(halo,new LinearLayout.LayoutParams(dp(52),dp(52)));gap(box,Theme.SPACE_16);}
         TextView h=type(title,Theme.T_HEADLINE);h.setGravity(Gravity.CENTER);box.addView(h);gap(box,Theme.SPACE_6);
         TextView d=type(detail,Theme.T_CALLOUT);d.setGravity(Gravity.CENTER);d.setTextColor(Theme.INK_2);box.addView(d);
         if(action!=null){
             gap(box,Theme.SPACE_16);
-            Button btn=pill(action,0,run);
+            Button btn=tonalButton(action,0,run);
+            btn.setTextSize(Theme.CALLOUT_SIZE);
             btn.setMinHeight(dp(Theme.TOUCH));btn.setMinimumHeight(dp(Theme.TOUCH));
             btn.setPadding(dp(Theme.SPACE_20),0,dp(Theme.SPACE_20),0);
             Theme.applyRipple(btn,Theme.shape(a,Theme.PRIMARY_SOFT,Theme.TOUCH/2f),Theme.RIPPLE_ACCENT);

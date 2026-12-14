@@ -59,8 +59,15 @@ public final class ReviewActivity extends ScreenActivity {
     private int aiSummaryGen;
     private final WordUi.DelayedShow aiSkeletonDelay=new WordUi.DelayedShow();
 
-    // Session chrome (kept while cards change; rebuilt after the summary).
-    private boolean sessionChrome;
+    // Session chrome (kept while cards change; rebuilt after the summary or layout switch).
+    private boolean sessionChrome,builtImmersive,builtStacked;
+    private String builtProgressStyle=CardStyle.PROGRESS_LINE;
+    private CardStyle cardStyle=CardStyle.defaults();
+    private int safeTop,safeBottom,safeLeft,safeRight;
+    private View immersiveTopChrome,immersiveBottomHost;
+    private View stackLayer1,stackLayer2;
+    private TextView rememberStamp,forgetStamp;
+    private Button stackForgetBtn,stackRememberBtn;
     private ProgressLine progress;
     private TextView counter,forgetCue;
     private ImageButton speakTop;
@@ -83,6 +90,7 @@ public final class ReviewActivity extends ScreenActivity {
         interaction.prepare(this);
         ui=new WordUi(this);
         speech=new SpeechManager(this);
+        cardStyle=loadCardStyle();
         id=getIntent().getLongExtra("taskId",0);
         selectionId=getIntent().getStringExtra("selectionId");
         practice=getIntent().getBooleanExtra("practice",false)||selectionId!=null||(state!=null&&state.getBoolean("practice"));
@@ -139,7 +147,22 @@ public final class ReviewActivity extends ScreenActivity {
         super.onSaveInstanceState(out);
     }
 
-    @Override protected void onResume(){super.onResume();active=true;}
+    @Override protected void onResume(){
+        super.onResume();
+        active=true;
+        CardStyle latest=loadCardStyle();
+        if(session!=null&&!session.ended()&&!latest.equals(cardStyle)){
+            cardStyle=latest;
+            if(builtImmersive!=cardStyle.isImmersiveLayout()||builtStacked!=cardStyle.isStackedLayout()||!builtProgressStyle.equals(cardStyle.progressStyle)){
+                sessionChrome=false;
+            }
+            if(!changing)show();
+        }
+    }
+
+    private CardStyle loadCardStyle(){
+        return CardStyleStore.load(this);
+    }
 
     @Override protected void onPause(){
         active=false;
@@ -152,6 +175,8 @@ public final class ReviewActivity extends ScreenActivity {
         aiSummaryGen++;
         aiSkeletonDelay.cancel();
         if(cardView!=null)cardView.animate().withEndAction(null).cancel();
+        if(stackLayer1!=null)stackLayer1.animate().withEndAction(null).cancel();
+        if(stackLayer2!=null)stackLayer2.animate().withEndAction(null).cancel();
         AiClient.cancel(pendingAi);
         if(speech!=null)speech.shutdown();
         interaction.release();
@@ -200,43 +225,120 @@ public final class ReviewActivity extends ScreenActivity {
 
     // ── Session page ──────────────────────────────────────────────────────────
 
-    /** Minimal top strip (counter · 🔊 · ⋯), hairline progress, and a pure full-stage paper card. */
+    /** Minimal top strip (本批 x/y · progress · 🔊 · ⋯) for classic/stacked mode, or full-bleed edge-to-edge deck for immersive mode. */
     private void buildSession(){
-        ui.startModal("",R.drawable.ic_ellipsis,"更多",v->more());
-        counter=ui.barTitle;
-        counter.setTextSize(Theme.CALLOUT_SIZE);
-        counter.setTypeface(Theme.MEDIUM);
-        counter.setTextColor(Theme.INK_2);
-        counter.setFontFeatureSettings("tnum");
+        builtImmersive=cardStyle.isImmersiveLayout();
+        builtStacked=cardStyle.isStackedLayout();
+        builtProgressStyle=cardStyle.progressStyle;
+        immersiveTopChrome=null;
+        immersiveBottomHost=null;
+        stackLayer1=null;
+        stackLayer2=null;
+        rememberStamp=null;
+        forgetStamp=null;
+        stackForgetBtn=null;
+        stackRememberBtn=null;
 
-        // Quiet borderless speaker icon in the top bar — zero buttons on or beneath the card.
-        speakTop=ui.iconButton(R.drawable.ic_volume_2,"朗读单词",v->{
-            if(currentWord!=null)speak(currentWord.optString("english"),false);
-        });
-        speakTop.setImageTintList(ColorStateList.valueOf(Theme.INK_2));
-        if(ui.bar!=null&&ui.bar.getChildCount()>=2){
-            ui.bar.addView(speakTop,ui.bar.getChildCount()-1,new LinearLayout.LayoutParams(ui.dp(Theme.TOUCH),ui.dp(Theme.TOUCH)));
-        }
+        if(builtImmersive){
+            FrameLayout root=new FrameLayout(this);
+            root.setBackgroundColor(Theme.BG);
+            deck=new FrameLayout(this){
+                @Override public boolean onInterceptTouchEvent(MotionEvent ev){
+                    if(ev.getActionMasked()==MotionEvent.ACTION_DOWN&&changing)finishPendingTransition();
+                    return super.onInterceptTouchEvent(ev);
+                }
+            };
+            deck.setClipChildren(false);
+            root.addView(deck,new FrameLayout.LayoutParams(-1,-1));
+            root.setOnApplyWindowInsetsListener((v,insets)->{
+                int top=insets.getSystemWindowInsetTop();
+                if(android.os.Build.VERSION.SDK_INT>=28&&insets.getDisplayCutout()!=null){
+                    top=Math.max(top,insets.getDisplayCutout().getSafeInsetTop());
+                }
+                safeTop=top;
+                safeBottom=insets.getSystemWindowInsetBottom();
+                safeLeft=insets.getSystemWindowInsetLeft();
+                safeRight=insets.getSystemWindowInsetRight();
+                applyImmersiveInsets();
+                return insets;
+            });
+            setContentView(root);
+            root.requestApplyInsets();
+            progress=null;
+            counter=null;
+            speakTop=null;
+            Notice.setBottomOffset(this,28);
+        }else{
+            ui.startModal("",R.drawable.ic_ellipsis,"更多",v->more());
+            LinearLayout batchGroup=ui.row();
+            TextView batchLabel=ui.type("本批",Theme.T_CAPTION);
+            batchLabel.setTextColor(Theme.INK_3);
+            batchLabel.setTypeface(Theme.MEDIUM);
+            LinearLayout.LayoutParams blp=new LinearLayout.LayoutParams(-2,-2);
+            blp.rightMargin=ui.dp(Theme.SPACE_6);
+            batchGroup.addView(batchLabel,blp);
 
-        ui.body.setPadding(ui.dp(Theme.PAGE_PAD),ui.dp(Theme.SPACE_2),ui.dp(Theme.PAGE_PAD),ui.dp(Theme.SPACE_24));
-        ui.pin(); // Explicitly hide footer for full-screen immersive card.
+            counter=Theme.tnum(ui.type("",Theme.T_CALLOUT));
+            counter.setTypeface(Theme.MEDIUM);
+            counter.setTextColor(Theme.INK_2);
+            batchGroup.addView(counter,new LinearLayout.LayoutParams(-2,-2));
 
-        progress=new ProgressLine(this);
-        progress.set(0,false);
-        ui.body.addView(progress,WordUi.lp());
-
-        // Interrupting touch on the deck finishes any in-flight leave animation immediately so
-        // fast reviewers never wait for the outgoing card to finish sliding off-screen.
-        deck=new FrameLayout(this){
-            @Override public boolean onInterceptTouchEvent(MotionEvent ev){
-                if(ev.getActionMasked()==MotionEvent.ACTION_DOWN&&changing)finishPendingTransition();
-                return super.onInterceptTouchEvent(ev);
+            boolean isRing=CardStyle.PROGRESS_RING.equals(builtProgressStyle);
+            progress=new ProgressLine(this).style(builtProgressStyle).colors(Theme.PRIMARY,Theme.SUNK);
+            progress.setStep(0,session==null?1:session.total(),false);
+            if(isRing){
+                LinearLayout.LayoutParams rlp=new LinearLayout.LayoutParams(ui.dp(20),ui.dp(20));
+                rlp.leftMargin=ui.dp(Theme.SPACE_8);
+                batchGroup.addView(progress,rlp);
             }
-        };
-        deck.setClipChildren(false);
-        LinearLayout.LayoutParams dp=new LinearLayout.LayoutParams(-1,0,1);
-        dp.topMargin=ui.dp(Theme.SPACE_20);
-        ui.body.addView(deck,dp);
+            if(ui.bar!=null&&ui.bar.getChildCount()>=1){
+                ui.bar.removeViewAt(0);
+                ui.bar.addView(batchGroup,0,new LinearLayout.LayoutParams(0,-2,1));
+            }
+
+            // Quiet borderless speaker icon in the top bar (48dp touch target).
+            speakTop=ui.iconButton(R.drawable.ic_volume_2,"朗读单词",v->{
+                if(currentWord!=null)speak(currentWord.optString("english"),false);
+            });
+            speakTop.setImageTintList(ColorStateList.valueOf(Theme.INK_2));
+            if(ui.bar!=null&&ui.bar.getChildCount()>=2){
+                ui.bar.addView(speakTop,ui.bar.getChildCount()-1,new LinearLayout.LayoutParams(ui.dp(Theme.TOUCH),ui.dp(Theme.TOUCH)));
+            }
+
+            ui.body.setPadding(ui.dp(Theme.PAGE_PAD),ui.dp(Theme.SPACE_2),ui.dp(Theme.PAGE_PAD),ui.dp(builtStacked?Theme.SPACE_16:Theme.SPACE_24));
+            if(builtStacked){
+                stackForgetBtn=ui.secondaryButton("忘记",v->answer(false,session.answered(),v,false,0f));
+                stackForgetBtn.setTextColor(Theme.DANGER);
+                stackForgetBtn.setContentDescription("标记忘记");
+                Theme.applyRipple(stackForgetBtn,Theme.shape(this,Theme.DANGER_SOFT,Theme.RADIUS_BUTTON),Theme.RIPPLE_DANGER);
+                stackRememberBtn=ui.primaryButton("记得",v->answer(true,session.answered(),v,false,0f));
+                stackRememberBtn.setContentDescription("标记记得");
+                ui.pinPair(stackForgetBtn,stackRememberBtn);
+                Notice.setBottomOffset(this,Theme.BUTTON_HEIGHT+Theme.SPACE_24);
+            }else{
+                ui.pin(); // Explicitly hide footer for full-screen immersive card.
+                Notice.setBottomOffset(this,20);
+            }
+
+            if(!isRing){
+                ui.body.addView(progress,WordUi.lp());
+            }
+
+            // Interrupting touch on the deck finishes any in-flight leave animation immediately so
+            // fast reviewers never wait for the outgoing card to finish sliding off-screen.
+            deck=new FrameLayout(this){
+                @Override public boolean onInterceptTouchEvent(MotionEvent ev){
+                    if(ev.getActionMasked()==MotionEvent.ACTION_DOWN&&changing)finishPendingTransition();
+                    return super.onInterceptTouchEvent(ev);
+                }
+            };
+            deck.setClipChildren(false);
+            deck.setClipToPadding(false);
+            LinearLayout.LayoutParams dp=new LinearLayout.LayoutParams(-1,0,1);
+            dp.topMargin=ui.dp(isRing?Theme.SPACE_8:Theme.SPACE_16);
+            if(builtStacked)dp.bottomMargin=ui.dp(Theme.SPACE_4);
+            ui.body.addView(deck,dp);
+        }
 
         forgetCue=ui.type("↓ 下滑标记忘记",Theme.T_CALLOUT);
         forgetCue.setTypeface(Theme.MEDIUM);
@@ -246,15 +348,39 @@ public final class ReviewActivity extends ScreenActivity {
 
         sessionChrome=true;
         enterFrom=0;
-        Notice.setBottomOffset(this,20);
         maybeShowFirstRunGuide();
+    }
+
+    private void applyImmersiveInsets(){
+        if(!builtImmersive)return;
+        int topPad=safeTop+ui.dp(Theme.SPACE_8);
+        int sideLeft=Math.max(safeLeft,ui.dp(Theme.SPACE_12));
+        int sideRight=Math.max(safeRight,ui.dp(Theme.SPACE_12));
+        if(immersiveTopChrome!=null){
+            immersiveTopChrome.setPadding(sideLeft,topPad,sideRight,ui.dp(Theme.SPACE_4));
+        }
+        if(immersiveBottomHost!=null){
+            immersiveBottomHost.setPadding(
+                Math.max(safeLeft,ui.dp(Theme.SPACE_20)),
+                0,
+                Math.max(safeRight,ui.dp(Theme.SPACE_20)),
+                safeBottom+ui.dp(Theme.SPACE_16)
+            );
+        }
+        if(forgetCue!=null&&forgetCue.getLayoutParams() instanceof FrameLayout.LayoutParams){
+            FrameLayout.LayoutParams cueLp=(FrameLayout.LayoutParams)forgetCue.getLayoutParams();
+            cueLp.topMargin=safeTop+ui.dp(Theme.TOP_BAR+Theme.SPACE_8);
+            forgetCue.setLayoutParams(cueLp);
+        }
     }
 
     /** Shown once on the very first flashcard session so the card itself stays completely text-free. */
     private void maybeShowFirstRunGuide(){
         if(gesturePromptShown||Store.prefs(this).getBoolean("reviewGestureHintSeen",false))return;
         gesturePromptShown=true;
-        ui.body.post(()->{
+        View anchor=deck!=null?deck:ui.body;
+        if(anchor==null)return;
+        anchor.post(()->{
             if(isFinishing()||isDestroyed())return;
             showGestureGuide(true);
         });
@@ -262,14 +388,22 @@ public final class ReviewActivity extends ScreenActivity {
 
     private void showGestureGuide(boolean markSeen){
         LinearLayout list=ui.col();
-        guideRow(list,"轻点一次","查看中文释义、例句与相关词");
-        guideRow(list,"再次轻点","标记「记得」并进入下一张");
-        guideRow(list,"向下滑动","标记「忘记」（翻面前后均可）");
-        guideRow(list,"长按卡片","编辑当前单词卡");
-        guideRow(list,"手机返回键","退出本轮复习");
+        if(builtStacked){
+            guideRow(list,"轻点卡片","翻面查看或隐藏释义（不触发评分）");
+            guideRow(list,"向右滑动","标记「记得」并滑出卡片");
+            guideRow(list,"向左滑动","标记「忘记」并在本轮稍后重现");
+            guideRow(list,"底部按钮","随时点击「忘记」或「记得」");
+            guideRow(list,"长按卡片","编辑当前单词卡");
+        }else{
+            guideRow(list,"轻点一次","查看中文释义、例句与相关词");
+            guideRow(list,"再次轻点","标记「记得」并进入下一张");
+            guideRow(list,"向下滑动","标记「忘记」（翻面前后均可）");
+            guideRow(list,"长按卡片","编辑当前单词卡");
+            guideRow(list,"手机返回键","退出本轮复习");
+        }
         Sheet sheet=new Sheet(this)
             .title("背词手势说明")
-            .message("背单词卡片不设按钮，专注看词与手势操作。")
+            .message(builtStacked?"堆叠卡片支持左右滑动与底部按钮评分，轻点仅用于翻看答案。":"背单词卡片不设按钮，专注看词与手势操作。")
             .content(list)
             .primary("知道了",()->{
                 if(markSeen)Store.prefs(this).edit().putBoolean("reviewGestureHintSeen",true).apply();
@@ -284,7 +418,7 @@ public final class ReviewActivity extends ScreenActivity {
         LinearLayout row=ui.row();
         row.setPadding(0,ui.dp(Theme.SPACE_8),0,ui.dp(Theme.SPACE_8));
         TextView g=ui.type(gesture,Theme.T_LABEL);
-        g.setTextColor(Theme.PRIMARY);
+        g.setTextColor(Theme.ACCENT_TEXT);
         row.addView(g,new LinearLayout.LayoutParams(ui.dp(88),-2));
         TextView e=ui.type(effect,Theme.T_CALLOUT);
         e.setTextColor(Theme.INK);
@@ -303,24 +437,81 @@ public final class ReviewActivity extends ScreenActivity {
         currentZh=zh;
         currentExample=word.optString("example");
 
-        counter.setText(counterText());
-        progress.set(session.answered()/(float)session.total(),!fresh);
+        // Build the card before updating counter/progress because immersive mode hosts them inside card top chrome.
+        View card=buildCard(word,zh);
+        if(counter!=null){
+            counter.setText(counterText());
+            counter.setContentDescription("本批第 "+(session.answered()+1)+" 张，共 "+session.total()+" 张");
+        }
+        if(progress!=null){
+            progress.setStep(session.answered(),session.total(),!fresh);
+        }
         updateSpeakVisibility();
 
-        View card=buildCard(word,zh);
         deck.removeAllViews();
-        resetForgetCue();
-        FrameLayout.LayoutParams cueLp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);
-        cueLp.topMargin=ui.dp(Theme.SPACE_12);
-        deck.addView(forgetCue,cueLp);
-        deck.addView(card,new FrameLayout.LayoutParams(-1,-1));
+        stackLayer1=null;
+        stackLayer2=null;
+        if(builtStacked){
+            // Invariant: render 2 deck layers for remaining>=3, 1 for ==2, 0 for ==1 (no ghost cards).
+            int behindCount=Math.min(2,Math.max(0,session.remaining()-1));
+            int stepPx=ui.dp(11);
+            if(behindCount>=2){
+                View l2=new View(this);
+                l2.setBackground(Theme.shape(this,Theme.SUNK,Theme.RADIUS_CARD,Theme.HAIRLINE,1));
+                l2.setScaleX(0.88f);
+                l2.setAlpha(0.76f);
+                l2.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                FrameLayout.LayoutParams lp2=new FrameLayout.LayoutParams(-1,-1);
+                lp2.topMargin=stepPx*2;
+                deck.addView(l2,lp2);
+                stackLayer2=l2;
+            }
+            if(behindCount>=1){
+                View l1=new View(this);
+                l1.setBackground(Theme.shape(this,Theme.SURFACE,Theme.RADIUS_CARD,Theme.HAIRLINE,1));
+                l1.setScaleX(0.94f);
+                l1.setAlpha(0.94f);
+                l1.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                FrameLayout.LayoutParams lp1=new FrameLayout.LayoutParams(-1,-1);
+                lp1.topMargin=stepPx;
+                lp1.bottomMargin=stepPx;
+                deck.addView(l1,lp1);
+                stackLayer1=l1;
+            }
+            card.setOutlineProvider(new android.view.ViewOutlineProvider(){
+                @Override public void getOutline(View v,android.graphics.Outline outline){
+                    outline.setRoundRect(0,0,v.getWidth(),v.getHeight(),ui.dp(Theme.RADIUS_CARD));
+                }
+            });
+            card.setElevation(ui.dp(3));
+            FrameLayout.LayoutParams topLp=new FrameLayout.LayoutParams(-1,-1);
+            topLp.bottomMargin=stepPx*2;
+            deck.addView(card,topLp);
+            setStackButtonsEnabled(true);
+        }else{
+            resetForgetCue();
+            FrameLayout.LayoutParams cueLp=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.CENTER_HORIZONTAL);
+            cueLp.topMargin=builtImmersive?(safeTop+ui.dp(Theme.TOP_BAR+Theme.SPACE_8)):ui.dp(Theme.SPACE_12);
+            deck.addView(forgetCue,cueLp);
+            deck.addView(card,new FrameLayout.LayoutParams(-1,-1));
+        }
         cardView=card;
+        if(builtImmersive)applyImmersiveInsets();
 
-        Motion.enter(card,enterFrom);
+        if(builtStacked){
+            if(!fresh)Motion.stackedEnter(card);
+        }else{
+            Motion.enter(card,enterFrom);
+        }
         enterFrom=0;
 
         if(revealed)speakWordThenExample(word.optString("english"),currentExample,true);
         else if(!zh)speak(word.optString("english"),true);
+    }
+
+    private void setStackButtonsEnabled(boolean enabled){
+        if(stackForgetBtn!=null)WordUi.enable(stackForgetBtn,enabled);
+        if(stackRememberBtn!=null)WordUi.enable(stackRememberBtn,enabled);
     }
 
     private void updateSpeakVisibility(){
@@ -343,49 +534,151 @@ public final class ReviewActivity extends ScreenActivity {
     private String counterText(){return (session.answered()+1)+" / "+session.total();}
 
     /**
-     * Pure immersive paper card with zero buttons and zero permanent hint copy.
+     * Pure immersive flashcard (classic, stacked, or full-bleed edge-to-edge) supporting custom
+     * solid/gradient/photo backgrounds, bottom slot, dark cards, and compact/landscape/large-font layouts.
      */
     private View buildCard(JSONObject word,boolean zh){
-        LinearLayout card=ui.col();
-        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        boolean nightMode=CardStyleStore.isNightMode(this);
+        boolean immersive=builtImmersive;
+        boolean stacked=builtStacked;
         int viewportH=getResources().getDisplayMetrics().heightPixels;
-        card.setMinimumHeight(Math.min(ui.dp(420),Math.max(ui.dp(220),(int)(viewportH*0.58f))));
-        card.setPadding(ui.dp(Theme.SPACE_24),ui.dp(Theme.SPACE_24),ui.dp(Theme.SPACE_24),ui.dp(Theme.SPACE_24));
-        card.setBackground(Theme.shape(this,Theme.SURFACE,Theme.RADIUS_CARD));
+        int viewportW=getResources().getDisplayMetrics().widthPixels;
+        float fontScale=getResources().getConfiguration().fontScale;
+        boolean compact=viewportW>viewportH||viewportH<ui.dp(620)||fontScale>=1.25f||(stacked&&viewportH<ui.dp(720));
+
+        float cornerRadiusDp=immersive?0f:Theme.RADIUS_CARD;
+        CardSurfaceView card=new CardSurfaceView(this,cornerRadiusDp);
+        card.setGravity(Gravity.CENTER_HORIZONTAL);
+        if(!immersive){
+            int minH=Math.min(ui.dp(stacked?360:420),Math.max(ui.dp(compact?200:220),(int)(viewportH*(stacked?0.48f:0.58f))));
+            card.setMinimumHeight(minH);
+        }
+        int padH=ui.dp(compact?Theme.SPACE_20:Theme.SPACE_24);
+        int padV=ui.dp(compact?Theme.SPACE_16:Theme.SPACE_24);
+        if(immersive)card.setPadding(0,0,0,0);
+        else card.setPadding(padH,stacked?ui.dp(Theme.SPACE_12):padV,padH,padV);
+        card.applyStyle(cardStyle,nightMode);
+        if(stacked)card.setStroke(Theme.HAIRLINE,1f);
+        CardSurfaceView.Palette palette=card.palette();
+
+        if(stacked){
+            LinearLayout stampRow=ui.row();
+            stampRow.setPadding(0,0,0,ui.dp(Theme.SPACE_4));
+            rememberStamp=ui.type("记得 →",Theme.T_CAPTION);
+            rememberStamp.setTypeface(Theme.MEDIUM);
+            rememberStamp.setPadding(ui.dp(10),ui.dp(4),ui.dp(10),ui.dp(4));
+            rememberStamp.setTextColor(Theme.ACCENT_TEXT);
+            rememberStamp.setBackground(Theme.shape(this,Theme.PRIMARY_SOFT,Theme.RADIUS_CHIP,Theme.PRIMARY,1));
+            rememberStamp.setAlpha(0f);
+            stampRow.addView(rememberStamp,new LinearLayout.LayoutParams(-2,-2));
+            stampRow.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+            forgetStamp=ui.type("← 忘记",Theme.T_CAPTION);
+            forgetStamp.setTypeface(Theme.MEDIUM);
+            forgetStamp.setPadding(ui.dp(10),ui.dp(4),ui.dp(10),ui.dp(4));
+            forgetStamp.setTextColor(Theme.DANGER);
+            forgetStamp.setBackground(Theme.shape(this,Theme.DANGER_SOFT,Theme.RADIUS_CHIP,Theme.DANGER,1));
+            forgetStamp.setAlpha(0f);
+            stampRow.addView(forgetStamp,new LinearLayout.LayoutParams(-2,-2));
+            card.addView(stampRow,WordUi.lp());
+        }else{
+            rememberStamp=null;
+            forgetStamp=null;
+        }
+
+        if(immersive){
+            WordUi.edgeToEdgeSystemBars(this,palette.darkSurface);
+            LinearLayout topChrome=ui.col();
+            LinearLayout topRow=ui.row();
+            topRow.setMinimumHeight(ui.dp(Theme.TOP_BAR));
+
+            LinearLayout batchBox=ui.row();
+            batchBox.setGravity(Gravity.CENTER_VERTICAL);
+            if(CardStyle.BG_IMAGE.equals(cardStyle.backgroundMode)){
+                batchBox.setBackground(Theme.shape(this,palette.chipFill,Theme.RADIUS_BUTTON));
+                batchBox.setPadding(ui.dp(Theme.SPACE_12),ui.dp(Theme.SPACE_6),ui.dp(Theme.SPACE_12),ui.dp(Theme.SPACE_6));
+            }else{
+                batchBox.setPadding(ui.dp(Theme.SPACE_8),0,ui.dp(Theme.SPACE_8),0);
+            }
+            TextView batchLabel=ui.type("本批",Theme.T_CAPTION);
+            batchLabel.setTextColor(palette.inkMuted);
+            batchLabel.setTypeface(Theme.MEDIUM);
+            LinearLayout.LayoutParams blp=new LinearLayout.LayoutParams(-2,-2);
+            blp.rightMargin=ui.dp(Theme.SPACE_6);
+            batchBox.addView(batchLabel,blp);
+
+            counter=Theme.tnum(ui.type(counterText(),Theme.T_CALLOUT));
+            counter.setTypeface(Theme.MEDIUM);
+            counter.setTextColor(palette.ink);
+            batchBox.addView(counter,new LinearLayout.LayoutParams(-2,-2));
+
+            boolean isRing=CardStyle.PROGRESS_RING.equals(builtProgressStyle);
+            progress=new ProgressLine(this).style(builtProgressStyle).colors(palette.accent,palette.hairline);
+            if(isRing){
+                LinearLayout.LayoutParams rlp=new LinearLayout.LayoutParams(ui.dp(20),ui.dp(20));
+                rlp.leftMargin=ui.dp(Theme.SPACE_8);
+                batchBox.addView(progress,rlp);
+            }
+            LinearLayout leftWrap=ui.row();
+            leftWrap.addView(batchBox,new LinearLayout.LayoutParams(-2,-2));
+            topRow.addView(leftWrap,WordUi.weight());
+
+            speakTop=cardActionIcon(R.drawable.ic_volume_2,"朗读单词",palette,v->{
+                if(currentWord!=null)speak(currentWord.optString("english"),false);
+            });
+            topRow.addView(speakTop,new LinearLayout.LayoutParams(ui.dp(Theme.TOUCH),ui.dp(Theme.TOUCH)));
+
+            ImageButton moreBtn=cardActionIcon(R.drawable.ic_ellipsis,"更多",palette,v->more());
+            topRow.addView(moreBtn,new LinearLayout.LayoutParams(ui.dp(Theme.TOUCH),ui.dp(Theme.TOUCH)));
+
+            topChrome.addView(topRow,WordUi.lp());
+            if(!isRing){
+                LinearLayout.LayoutParams plp=WordUi.lp();
+                plp.leftMargin=ui.dp(Theme.SPACE_8);
+                plp.rightMargin=ui.dp(Theme.SPACE_8);
+                plp.topMargin=ui.dp(Theme.SPACE_4);
+                topChrome.addView(progress,plp);
+            }
+            immersiveTopChrome=topChrome;
+            card.addView(topChrome,WordUi.lp());
+        }
 
         if(session.attemptsForCurrent()>0){
             TextView retryTag=ui.type("再看一次",Theme.T_OVERLINE);
+            retryTag.setTextColor(palette.inkMuted);
             retryTag.setGravity(Gravity.CENTER);
             card.addView(retryTag,WordUi.lp());
         }
 
         LinearLayout content=ui.col();
         content.setGravity(Gravity.CENTER);
-        content.setPadding(0,ui.dp(Theme.SPACE_16),0,ui.dp(Theme.SPACE_16));
+        int contentPadV=ui.dp(compact?Theme.SPACE_8:Theme.SPACE_16);
+        int contentPadH=immersive?padH:0;
+        content.setPadding(contentPadH,contentPadV,contentPadH,contentPadV);
 
         String frontText=zh?word.optString("chinese",""):word.optString("english","");
         boolean frontEmpty=zh&&frontText.trim().isEmpty();
         TextView front=new TextView(this);
         front.setText(frontEmpty?"暂无中文释义（长按可补充）":frontText);
         front.setGravity(Gravity.CENTER);
-        front.setTextColor(frontEmpty?Theme.INK_2:Theme.INK);
+        front.setTextColor(frontEmpty?palette.inkSecondary:palette.ink);
         if(zh){
             front.setTypeface(Theme.MEDIUM);
-            front.setTextSize(frontEmpty?Theme.HEADLINE_SIZE:(frontText.length()>30?20:frontText.length()>18?22:26));
-            front.setLineSpacing(0,1.3f);
+            int zhBase=frontText.length()>30?20:(frontText.length()>18?22:26);
+            front.setTextSize(frontEmpty?Theme.HEADLINE_SIZE:(compact?Math.max(17,zhBase-3):zhBase));
+            front.setLineSpacing(0,1.28f);
         }else{
             front.setTypeface(Theme.SERIF);
-            front.setTextSize(Theme.headwordSize(frontText,40));
+            front.setTextSize(Theme.headwordSize(frontText,compact?34:40));
             front.setLetterSpacing(-0.01f);
             front.setLineSpacing(0,1.1f);
         }
         content.addView(front,WordUi.lp());
 
         hairline=new View(this);
-        hairline.setBackgroundColor(Theme.HAIRLINE);
+        hairline.setBackgroundColor(palette.hairline);
         LinearLayout.LayoutParams hp=new LinearLayout.LayoutParams(ui.dp(36),Math.max(1,ui.dp(1)));
-        hp.topMargin=ui.dp(Theme.SPACE_24);
-        hp.bottomMargin=ui.dp(Theme.SPACE_24);
+        hp.topMargin=ui.dp(compact?Theme.SPACE_12:Theme.SPACE_24);
+        hp.bottomMargin=ui.dp(compact?Theme.SPACE_12:Theme.SPACE_24);
         content.addView(hairline,hp);
 
         String backText=zh?word.optString("english",""):word.optString("chinese","");
@@ -393,15 +686,16 @@ public final class ReviewActivity extends ScreenActivity {
         back=new TextView(this);
         back.setText(backEmpty?"暂无中文释义（长按可补充）":backText);
         back.setGravity(Gravity.CENTER);
-        back.setTextColor(backEmpty?Theme.INK_2:Theme.INK);
+        back.setTextColor(backEmpty?palette.inkSecondary:palette.ink);
         if(zh){
             back.setTypeface(Theme.SERIF);
-            back.setTextSize(Theme.headwordSize(backText,32));
+            back.setTextSize(Theme.headwordSize(backText,compact?26:32));
             back.setLineSpacing(0,1.1f);
         }else{
             back.setTypeface(Theme.REGULAR);
-            back.setTextSize(backEmpty?Theme.HEADLINE_SIZE:21);
-            back.setLineSpacing(0,1.35f);
+            int defBase=backText.length()>40?17:(backText.length()>22?19:21);
+            back.setTextSize(backEmpty?Theme.HEADLINE_SIZE:(compact?Math.max(15,defBase-2):defBase));
+            back.setLineSpacing(0,1.32f);
         }
         content.addView(back,WordUi.lp());
 
@@ -410,25 +704,25 @@ public final class ReviewActivity extends ScreenActivity {
         sentence.setText(currentExample);
         sentence.setGravity(Gravity.CENTER);
         sentence.setTypeface(Theme.SERIF_ITALIC);
-        sentence.setTextSize(15);
-        sentence.setTextColor(Theme.INK_2);
-        sentence.setLineSpacing(0,1.35f);
-        sentence.setPadding(ui.dp(Theme.SPACE_12),ui.dp(Theme.SPACE_8),ui.dp(Theme.SPACE_12),ui.dp(Theme.SPACE_8));
+        sentence.setTextSize(compact?13:15);
+        sentence.setTextColor(palette.inkSecondary);
+        sentence.setLineSpacing(0,1.32f);
+        sentence.setPadding(ui.dp(Theme.SPACE_12),ui.dp(compact?Theme.SPACE_4:Theme.SPACE_8),ui.dp(Theme.SPACE_12),ui.dp(compact?Theme.SPACE_4:Theme.SPACE_8));
         sentence.setContentDescription("朗读例句："+currentExample);
         sentence.setClickable(true);
         sentence.setFocusable(true);
-        Theme.applyRipple(sentence,Theme.shape(this,Color.TRANSPARENT,Theme.RADIUS_CHIP),Theme.RIPPLE_LIGHT);
+        Theme.applyRipple(sentence,Theme.shape(this,Color.TRANSPARENT,Theme.RADIUS_CHIP),palette.ripple);
         Motion.press(sentence,.98f);
         sentence.setOnClickListener(v->{
             if(!currentExample.isEmpty()&&speech!=null)speech.speak(currentExample,"review_example");
         });
         sentence.setOnLongClickListener(v->true);
-        content.addView(sentence,ui.lpMargin(Theme.SPACE_12,0));
+        content.addView(sentence,ui.lpMargin(compact?Theme.SPACE_8:Theme.SPACE_12,0));
 
         String category=word.optString("category","").trim();
-        TextView catBadge=ui.chip(category,Theme.SUNK,Theme.INK_2);
+        TextView catBadge=ui.chip(category,palette.chipFill,palette.chipInk);
         LinearLayout.LayoutParams catLp=new LinearLayout.LayoutParams(-2,-2);
-        catLp.topMargin=ui.dp(Theme.SPACE_12);
+        catLp.topMargin=ui.dp(compact?Theme.SPACE_8:Theme.SPACE_12);
         catLp.gravity=Gravity.CENTER_HORIZONTAL;
         catBadge.setVisibility(category.isEmpty()?View.GONE:(revealed?View.VISIBLE:View.INVISIBLE));
         content.addView(catBadge,catLp);
@@ -437,12 +731,13 @@ public final class ReviewActivity extends ScreenActivity {
         int level=Mastery.level(word);
         LinearLayout mastery=ui.row();
         mastery.setGravity(Gravity.CENTER);
-        mastery.addView(new StageDots(this,5,level,false).ringNext(false));
-        TextView masteryLabel=ui.type(Mastery.label(level),Theme.T_CAPTION);
+        mastery.addView(new StageDots(this,5,level,false).ringNext(false).color(palette.dotActive).offColor(palette.dotInactive));
+        TextView masteryLabel=Theme.tnum(ui.type("熟练度 "+level+"/5 · "+Mastery.label(level),Theme.T_CAPTION));
+        masteryLabel.setTextColor(palette.inkMuted);
         LinearLayout.LayoutParams mp=new LinearLayout.LayoutParams(-2,-2);
         mp.leftMargin=ui.dp(Theme.SPACE_8);
         mastery.addView(masteryLabel,mp);
-        content.addView(mastery,ui.lpMargin(Theme.SPACE_20,0));
+        content.addView(mastery,ui.lpMargin(compact?Theme.SPACE_12:Theme.SPACE_20,0));
         masteryRow=mastery;
 
         // Quiet inline relation link (no pill button chrome); tap opens interactive mind map.
@@ -453,45 +748,326 @@ public final class ReviewActivity extends ScreenActivity {
         relStrip.setGravity(Gravity.CENTER);
         relStrip.setPadding(ui.dp(Theme.SPACE_12),ui.dp(Theme.SPACE_8),ui.dp(Theme.SPACE_12),ui.dp(Theme.SPACE_8));
         relStrip.setBackground(Theme.shape(this,Color.TRANSPARENT,Theme.RADIUS_CHIP));
-        ImageView relIcon=ui.icon(R.drawable.ic_layers,Theme.PRIMARY);
+        ImageView relIcon=ui.icon(R.drawable.ic_layers,palette.accent);
         LinearLayout.LayoutParams rip=new LinearLayout.LayoutParams(ui.dp(15),ui.dp(15));
         rip.rightMargin=ui.dp(Theme.SPACE_6);
         relStrip.addView(relIcon,rip);
         TextView relText=ui.type(hasRelations?relationLabel:"",Theme.T_CAPTION);
-        relText.setTextColor(Theme.PRIMARY);
+        relText.setTextColor(palette.accent);
         relText.setTypeface(Theme.MEDIUM);
         relText.setSingleLine(true);
         relText.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        int maxRelWidth=Math.max(ui.dp(160),Math.min(ui.dp(420),getResources().getDisplayMetrics().widthPixels-ui.dp(148)));
+        int maxRelWidth=Math.max(ui.dp(160),Math.min(ui.dp(420),viewportW-ui.dp(148)));
         relText.setMaxWidth(maxRelWidth);
         relStrip.addView(relText);
-        ImageView relArrow=ui.icon(R.drawable.ic_chevron_right,Theme.PRIMARY);
+        ImageView relArrow=ui.icon(R.drawable.ic_chevron_right,palette.accent);
         LinearLayout.LayoutParams rap=new LinearLayout.LayoutParams(ui.dp(14),ui.dp(14));
         rap.leftMargin=ui.dp(2);
         relStrip.addView(relArrow,rap);
         relStrip.setClickable(true);
         relStrip.setFocusable(true);
         relStrip.setContentDescription("查看相关词关联图："+relationLabel);
-        Theme.applyRipple(relStrip,relStrip.getBackground(),Theme.RIPPLE_ACCENT);
+        Theme.applyRipple(relStrip,relStrip.getBackground(),palette.ripple);
         Motion.press(relStrip,.97f);
         relStrip.setOnClickListener(v->openRelations(word));
         relStrip.setOnLongClickListener(v->true);
         relStrip.setVisibility(hasRelations?(revealed?View.VISIBLE:View.INVISIBLE):View.GONE);
         LinearLayout.LayoutParams relationLp=new LinearLayout.LayoutParams(-2,-2);
-        relationLp.topMargin=ui.dp(Theme.SPACE_12);
+        relationLp.topMargin=ui.dp(compact?Theme.SPACE_8:Theme.SPACE_12);
         relationLp.gravity=Gravity.CENTER_HORIZONTAL;
         content.addView(relStrip,relationLp);
         relationsRow=relStrip;
 
         card.addView(content,new LinearLayout.LayoutParams(-1,0,1));
 
+        // Optional offline bottom slot (quote / pattern / image); immersive mode pads for safe gesture area.
+        if(immersive){
+            LinearLayout bottomHost=ui.col();
+            CardSurfaceView.attachBottomSlot(this,bottomHost,cardStyle,palette,compact);
+            immersiveBottomHost=bottomHost;
+            card.addView(bottomHost,WordUi.lp());
+        }else{
+            immersiveBottomHost=null;
+            CardSurfaceView.attachBottomSlot(this,card,cardStyle,palette,compact);
+        }
+
         int answerState=revealed?View.VISIBLE:View.INVISIBLE;
         hairline.setVisibility(answerState);
         back.setVisibility(answerState);
         sentence.setVisibility(currentExample.isEmpty()?View.GONE:answerState);
         masteryRow.setVisibility(answerState);
-        bindCard(card);
+        if(stacked)bindStackedCard(card,palette.ripple,cornerRadiusDp);
+        else bindCard(card,palette.ripple,cornerRadiusDp);
         return card;
+    }
+
+    /** 48dp accessible icon button integrated directly into immersive card chrome without conflicting with card gestures. */
+    private ImageButton cardActionIcon(int drawableRes,String description,CardSurfaceView.Palette palette,View.OnClickListener click){
+        ImageButton b=new ImageButton(this);
+        b.setImageResource(drawableRes);
+        b.setImageTintList(ColorStateList.valueOf(palette.ink));
+        b.setScaleType(ImageView.ScaleType.CENTER);
+        b.setContentDescription(description);
+        b.setMinimumWidth(ui.dp(Theme.TOUCH));
+        b.setMinimumHeight(ui.dp(Theme.TOUCH));
+        if(CardStyle.BG_IMAGE.equals(cardStyle.backgroundMode)){
+            Theme.applyRipple(b,Theme.oval(palette.chipFill),palette.ripple);
+        }else{
+            Theme.applyBorderlessRipple(b,palette.ripple);
+        }
+        b.setOnClickListener(click);
+        b.setOnLongClickListener(v->true);
+        Motion.press(b,.90f);
+        return b;
+    }
+
+    /**
+     * Stacked deck card physics with Phase 2 gesture craftsmanship:
+     *   - Tap toggles reveal/hide ONLY (never scores accidentally)
+     *   - Horizontal follow (right = 记得, left = 忘记) with ±9.5° micro-rotation, behind-layer lift,
+     *     progressive C1 rubber-band past 1.4× threshold, single threshold haptic, and live stamps
+     *   - Multi-touch pointer-id guard, raw screen-space velocity handoff, mid-rebound re-grab
+     *   - Long-press edits card (cancelled immediately on drag)
+     */
+    private void bindStackedCard(View card,int rippleColor,float cornerRadiusDp){
+        card.setClickable(true);
+        card.setFocusable(true);
+        card.setLongClickable(false);
+        // Apply ripple on foreground with squircle mask so CardSurfaceView's custom canvas backdrop stays intact.
+        card.setForeground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(rippleColor),null,Theme.shape(this,Color.WHITE,cornerRadiusDp)));
+        final int slop=ViewConfiguration.get(this).getScaledTouchSlop();
+        final int timeout=ViewConfiguration.getLongPressTimeout();
+        final float dragThreshold=ui.dp(96);
+        final float rubberKnee=dragThreshold*1.4f;
+        final float rubberMax=ui.dp(110);
+        final float flingDistance=ui.dp(44);
+        final float flingVelocity=ui.dp(620);
+        final float[] down=new float[2];
+        final float[] baseDragX={0f};
+        final int[] activePointer={MotionEvent.INVALID_POINTER_ID};
+        final boolean[] held={false},dragging={false},returning={false},multiCanceled={false};
+        final int[] crossedDir={0};
+        final VelocityTracker[] tracker={null};
+
+        final Runnable longPress=()->{
+            held[0]=true;
+            card.setPressed(false);
+            card.animate().withEndAction(null).cancel();
+            card.setScaleX(1f);
+            card.setScaleY(1f);
+            if(changing||currentWord==null||!card.isAttachedToWindow())return;
+            Feedback.longPress(card);
+            edit(currentWord);
+        };
+
+        card.setOnTouchListener((view,event)->{
+            int action=event.getActionMasked();
+            if(action==MotionEvent.ACTION_DOWN){
+                activePointer[0]=event.getPointerId(0);
+                multiCanceled[0]=false;
+                held[0]=false;
+                dragging[0]=false;
+                down[0]=event.getRawX();
+                down[1]=event.getRawY();
+                if(tracker[0]!=null)tracker[0].recycle();
+                tracker[0]=VelocityTracker.obtain();
+                trackRaw(tracker[0],event);
+                card.removeCallbacks(longPress);
+
+                float curX=view.getTranslationX();
+                view.animate().withEndAction(null).cancel();
+                if(returning[0]&&Math.abs(curX)>1f){
+                    // Re-grabbing mid-rebound: invert horizontal rubber-band so follow resumes at curX without jump.
+                    returning[0]=false;
+                    float absCur=Math.abs(curX);
+                    float rawAbs=absCur<=rubberKnee?absCur:(rubberKnee+Motion.inverseRubberBand(absCur-rubberKnee,rubberMax,1f));
+                    baseDragX[0]=curX>=0f?rawAbs:-rawAbs;
+                    dragging[0]=true;
+                    crossedDir[0]=Math.abs(baseDragX[0])>=dragThreshold?(baseDragX[0]>0f?1:-1):0;
+                    view.setPressed(false);
+                    if(view.getParent()!=null)view.getParent().requestDisallowInterceptTouchEvent(true);
+                    return true;
+                }
+                returning[0]=false;
+                baseDragX[0]=0f;
+                crossedDir[0]=0;
+                if(!changing)Feedback.press(view);
+                Motion.pressDown(view,.99f);
+                card.postDelayed(longPress,timeout);
+                return false;
+            }
+
+            if(action==MotionEvent.ACTION_POINTER_DOWN){
+                // Second finger cancels active press/drag so multi-touch never flings or double-triggers the deck.
+                card.removeCallbacks(longPress);
+                view.setPressed(false);
+                Feedback.releasePress(view);
+                multiCanceled[0]=true;
+                activePointer[0]=MotionEvent.INVALID_POINTER_ID;
+                if(tracker[0]!=null){tracker[0].recycle();tracker[0]=null;}
+                if(dragging[0]){
+                    dragging[0]=false;
+                    crossedDir[0]=0;
+                    baseDragX[0]=0f;
+                    returning[0]=true;
+                    reboundStackedCard(view,0f);
+                    if(view.getParent()!=null)view.getParent().requestDisallowInterceptTouchEvent(false);
+                }else{
+                    Motion.pressUp(view);
+                }
+                return true;
+            }
+
+            if(action==MotionEvent.ACTION_MOVE){
+                if(multiCanceled[0]||activePointer[0]==MotionEvent.INVALID_POINTER_ID||event.findPointerIndex(activePointer[0])<0)return true;
+                trackRaw(tracker[0],event);
+                float dx=event.getRawX()-down[0];
+                float dy=event.getRawY()-down[1];
+                if(Math.hypot(dx,dy)>slop)card.removeCallbacks(longPress);
+                if(!dragging[0]&&!held[0]&&!changing&&Math.abs(dx)>slop*1.15f&&Math.abs(dx)>=Math.abs(dy)*1.05f){
+                    dragging[0]=true;
+                    view.setPressed(false);
+                    Feedback.releasePress(view);
+                    view.animate().withEndAction(null).cancel();
+                    view.setScaleX(1f);
+                    view.setScaleY(1f);
+                    if(view.getParent()!=null)view.getParent().requestDisallowInterceptTouchEvent(true);
+                }
+                if(dragging[0]){
+                    float dragX=baseDragX[0]+dx;
+                    float absDrag=Math.abs(dragX);
+                    float dampedAbs=absDrag<=rubberKnee?absDrag:(rubberKnee+Motion.rubberBand(absDrag-rubberKnee,rubberMax,1f));
+                    float transX=dragX>=0f?dampedAbs:-dampedAbs;
+                    float width=Math.max(1f,view.getWidth());
+                    view.setTranslationX(transX);
+                    view.setTranslationY(Math.abs(transX)*0.05f);
+                    if(Motion.enabled(view.getContext())){
+                        float rot=Math.max(-9.5f,Math.min(9.5f,(transX/width)*9.5f));
+                        view.setRotation(rot);
+                    }else{
+                        view.setRotation(0f);
+                    }
+                    promoteStackLayers(Math.min(1f,absDrag/dragThreshold));
+                    int nextCrossed=absDrag>=dragThreshold?(dragX>0f?1:-1):0;
+                    if(nextCrossed!=crossedDir[0]){
+                        crossedDir[0]=nextCrossed;
+                        if(nextCrossed!=0)Feedback.tick(view);
+                    }
+                    updateStackedStamps(dragX,dragThreshold,nextCrossed);
+                    return true;
+                }
+                return false;
+            }
+
+            if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL){
+                card.removeCallbacks(longPress);
+                Feedback.releasePress(view);
+                if(multiCanceled[0]){
+                    multiCanceled[0]=false;
+                    activePointer[0]=MotionEvent.INVALID_POINTER_ID;
+                    if(tracker[0]!=null){tracker[0].recycle();tracker[0]=null;}
+                    view.setPressed(false);
+                    return true;
+                }
+                float dragX=baseDragX[0]+(event.getRawX()-down[0]);
+                float vx=0f;
+                if(tracker[0]!=null){
+                    trackRaw(tracker[0],event);
+                    tracker[0].computeCurrentVelocity(1000);
+                    vx=tracker[0].getXVelocity();
+                    tracker[0].recycle();
+                    tracker[0]=null;
+                }
+                activePointer[0]=MotionEvent.INVALID_POINTER_ID;
+                if(dragging[0]){
+                    dragging[0]=false;
+                    baseDragX[0]=0f;
+                    boolean flungBack=Math.abs(vx)>=flingVelocity&&(dragX*vx<0f);
+                    boolean velCommit=Math.abs(dragX)>=flingDistance&&Math.abs(vx)>=flingVelocity&&(dragX*vx>0f);
+                    boolean commit=action==MotionEvent.ACTION_UP&&!changing&&!flungBack
+                        &&(Math.abs(dragX)>=dragThreshold||velCommit);
+                    if(commit){
+                        returning[0]=false;
+                        boolean known=dragX>0f;
+                        answer(known,session.answered(),view,true,vx);
+                    }else{
+                        returning[0]=true;
+                        reboundStackedCard(view,vx);
+                    }
+                    return true;
+                }
+                Motion.pressUp(view);
+                if(held[0])view.setPressed(false);
+                return held[0];
+            }
+            return false;
+        });
+
+        card.setOnClickListener(v->{
+            if(changing||currentWord==null)return;
+            if(!revealed)revealAnswer(v);
+            else hideAnswer();
+        });
+    }
+
+    private void promoteStackLayers(float ratio){
+        float r=Math.max(0f,Math.min(1f,ratio));
+        int stepPx=ui.dp(11);
+        if(stackLayer1!=null){
+            stackLayer1.setScaleX(0.94f+0.06f*r);
+            stackLayer1.setTranslationY(-stepPx*r);
+            stackLayer1.setAlpha(0.94f+0.06f*r);
+        }
+        if(stackLayer2!=null){
+            stackLayer2.setScaleX(0.88f+0.06f*r);
+            stackLayer2.setTranslationY(-stepPx*r);
+            stackLayer2.setAlpha(0.76f+0.18f*r);
+        }
+    }
+
+    private void updateStackedStamps(float dx,float threshold,int crossed){
+        if(rememberStamp!=null){
+            float a=dx>0f?Math.min(1f,dx/(threshold*0.65f)):0f;
+            rememberStamp.setAlpha(a);
+            if(crossed>0){
+                rememberStamp.setTextColor(Theme.ON_PRIMARY);
+                rememberStamp.setBackground(Theme.shape(this,Theme.PRIMARY,Theme.RADIUS_CHIP));
+            }else{
+                rememberStamp.setTextColor(Theme.ACCENT_TEXT);
+                rememberStamp.setBackground(Theme.shape(this,Theme.PRIMARY_SOFT,Theme.RADIUS_CHIP,Theme.PRIMARY,1));
+            }
+        }
+        if(forgetStamp!=null){
+            float a=dx<0f?Math.min(1f,-dx/(threshold*0.65f)):0f;
+            forgetStamp.setAlpha(a);
+            if(crossed<0){
+                forgetStamp.setTextColor(Theme.ON_PRIMARY);
+                forgetStamp.setBackground(Theme.shape(this,Theme.DANGER,Theme.RADIUS_CHIP));
+            }else{
+                forgetStamp.setTextColor(Theme.DANGER);
+                forgetStamp.setBackground(Theme.shape(this,Theme.DANGER_SOFT,Theme.RADIUS_CHIP,Theme.DANGER,1));
+            }
+        }
+    }
+
+    private void reboundStackedCard(View view,float velocityXPx){
+        if(rememberStamp!=null)rememberStamp.setAlpha(0f);
+        if(forgetStamp!=null)forgetStamp.setAlpha(0f);
+        Motion.stackedRebound(view,velocityXPx);
+        Motion.stackedLayerTo(stackLayer1,0.94f,0f,0.94f,200);
+        Motion.stackedLayerTo(stackLayer2,0.88f,0f,0.76f,200);
+    }
+
+    private void hideAnswer(){
+        if(!revealed||changing)return;
+        revealed=false;
+        updateSpeakVisibility();
+        if(hairline!=null)hairline.setVisibility(View.INVISIBLE);
+        if(back!=null)back.setVisibility(View.INVISIBLE);
+        if(sentence!=null&&!currentExample.isEmpty())sentence.setVisibility(View.INVISIBLE);
+        if(categoryTag!=null&&categoryTag.getVisibility()!=View.GONE)categoryTag.setVisibility(View.INVISIBLE);
+        if(masteryRow!=null)masteryRow.setVisibility(View.INVISIBLE);
+        if(relationsRow!=null&&relationsRow.getVisibility()!=View.GONE)relationsRow.setVisibility(View.INVISIBLE);
     }
 
     /**
@@ -504,11 +1080,12 @@ public final class ReviewActivity extends ScreenActivity {
      *     touching during a leave transition advances to the next card immediately
      *   - Long-press opens word editor
      */
-    private void bindCard(View card){
+    private void bindCard(View card,int rippleColor,float cornerRadiusDp){
         card.setClickable(true);
         card.setFocusable(true);
         card.setLongClickable(false);
-        Theme.applyRipple(card,card.getBackground(),Theme.RIPPLE_LIGHT);
+        // Apply ripple on foreground with squircle mask so CardSurfaceView's custom canvas backdrop stays intact.
+        card.setForeground(new android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(rippleColor),null,Theme.shape(this,Color.WHITE,cornerRadiusDp)));
         final int slop=ViewConfiguration.get(this).getScaledTouchSlop();
         final int timeout=ViewConfiguration.getLongPressTimeout();
         final float threshold=ui.dp(76);
@@ -610,7 +1187,7 @@ public final class ReviewActivity extends ScreenActivity {
                 float dy=event.getRawY()-down[1];
                 if(Math.hypot(dx,dy)>slop)card.removeCallbacks(longPress);
                 // Only engage swipe-down forget when the host ScrollView is at top; scrolled long cards scroll back up first.
-                boolean atScrollTop=ui.scroll==null||ui.scroll.getScrollY()<=0;
+                boolean atScrollTop=builtImmersive||ui.scroll==null||ui.scroll.getScrollY()<=0;
                 if(!dragging[0]&&!held[0]&&!changing&&atScrollTop&&dy>slop*1.2f&&dy>Math.abs(dx)*1.2f){
                     dragging[0]=true;
                     view.setPressed(false);
@@ -707,6 +1284,8 @@ public final class ReviewActivity extends ScreenActivity {
         Runnable next=pendingTransition;
         pendingTransition=null;
         if(cardView!=null)cardView.animate().withEndAction(null).cancel();
+        if(stackLayer1!=null)stackLayer1.animate().withEndAction(null).cancel();
+        if(stackLayer2!=null)stackLayer2.animate().withEndAction(null).cancel();
         next.run();
     }
 
@@ -757,9 +1336,9 @@ public final class ReviewActivity extends ScreenActivity {
         speakWordThenExample(currentWord.optString("english"),currentExample,true);
     }
 
-    private void answer(boolean known,int expected,View source,boolean swipeDown,float releaseVy){
+    private void answer(boolean known,int expected,View source,boolean fromSwipe,float releaseVelocity){
         if(changing||session.ended()||session.answered()!=expected)return;
-        if(known&&!revealed)return;
+        if(known&&!revealed&&!builtStacked)return;
         boolean firstAttempt=session.attemptsForCurrent()==0;
         JSONObject word=words.optJSONObject(session.current());
         long sourceTask=word==null?id:word.optLong("_taskId",id);
@@ -770,7 +1349,10 @@ public final class ReviewActivity extends ScreenActivity {
             if(!practice&&sourceTask>0)Mastery.applyAnswer(this,sourceTask,sourceIndex,known,firstAttempt,words,wordId);
         }catch(Exception e){
             ui.error("结果保存失败，尚未提交本题："+e.getMessage());
-            if(swipeDown&&cardView!=null){
+            if(builtStacked&&cardView!=null){
+                reboundStackedCard(cardView,0f);
+                setStackButtonsEnabled(true);
+            }else if(fromSwipe&&cardView!=null){
                 Motion.springBack(cardView);
                 resetForgetCue();
             }
@@ -778,13 +1360,14 @@ public final class ReviewActivity extends ScreenActivity {
         }
         interaction.respond(source,known?Feedback.KNOWN:Feedback.RETRY);
         changing=true;
+        setStackButtonsEnabled(false);
         if(speech!=null)speech.stop();
         session.answer(known);
         answers.append(known?'1':'0');
         revealed=false;
 
-        progress.set(session.answered()/(float)session.total(),true);
-        if(!session.ended())counter.setText(counterText());
+        if(progress!=null)progress.setStep(session.answered(),session.total(),true);
+        if(!session.ended()&&counter!=null)counter.setText(counterText());
 
         Runnable next=()->{
             pendingTransition=null;
@@ -793,9 +1376,20 @@ public final class ReviewActivity extends ScreenActivity {
             show();
         };
         pendingTransition=next;
-        if(swipeDown){
+        if(builtStacked){
+            float w=cardView==null?ui.dp(320):Math.max(ui.dp(320),cardView.getWidth());
+            float targetX=known?w*1.25f:-w*1.25f;
+            float targetRot=known?14f:-14f;
+            int stepPx=ui.dp(11);
+            updateStackedStamps(known?ui.dp(120):-ui.dp(120),ui.dp(96),known?1:-1);
+            Motion.stackedLayerTo(stackLayer1,1f,-stepPx,1f,180);
+            Motion.stackedLayerTo(stackLayer2,0.94f,-stepPx,0.94f,180);
+            Motion.stackedFlyOut(cardView,targetX,targetRot,fromSwipe?releaseVelocity:0f,next);
+            return;
+        }
+        if(fromSwipe){
             enterFrom=0;
-            Motion.leaveDown(cardView,releaseVy,next);
+            Motion.leaveDown(cardView,releaseVelocity,next);
         }else{
             int toward=known?1:-1;
             enterFrom=-toward;
@@ -811,7 +1405,8 @@ public final class ReviewActivity extends ScreenActivity {
         Sheet sheet=new Sheet(this)
             .item(R.drawable.ic_pen_line,"编辑这张卡","修改英文、中文、类别或例句",()->edit(word))
             .item(R.drawable.ic_layers,"相关词","近义、扩、同根、反义与关系图",()->openRelations(word))
-            .item(R.drawable.ic_circle_alert,"手势说明","轻点翻面 / 记得，下滑忘记，长按编辑",()->showGestureGuide(false));
+            .item(R.drawable.ic_sparkles,"卡片外观",cardStyle.summary(),()->Motion.open(this,new Intent(this,CardStyleActivity.class)))
+            .item(R.drawable.ic_circle_alert,"手势说明",builtStacked?"轻点翻面查看，右滑记得，左滑忘记，长按编辑":"轻点翻面 / 记得，下滑忘记，长按编辑",()->showGestureGuide(false));
         if(ConnectionImages.exists(this,word.optString("connectionImage")))sheet.item(R.drawable.ic_images,"查看附带图片",()->Motion.open(this,new Intent(this,ConnectionImageActivity.class).putExtra("path",word.optString("connectionImage")).putExtra("english",word.optString("english"))));
         sheet.show();
     }
@@ -844,7 +1439,7 @@ public final class ReviewActivity extends ScreenActivity {
         if(!cats.isEmpty()){
             LinearLayout chipRow=ui.row();
             for(String existing:cats){
-                TextView chip=ui.chip(existing,Theme.PRIMARY_SOFT,Theme.PRIMARY);
+                TextView chip=ui.chip(existing,Theme.PRIMARY_SOFT,Theme.ACCENT_TEXT);
                 chip.setPadding(ui.dp(10),ui.dp(5),ui.dp(10),ui.dp(5));
                 chip.setClickable(true);chip.setFocusable(true);
                 Theme.applyRipple(chip,chip.getBackground(),Theme.RIPPLE_ACCENT);
@@ -940,8 +1535,15 @@ public final class ReviewActivity extends ScreenActivity {
 
     private void summary(){
         sessionChrome=false;
+        builtImmersive=false;
+        builtStacked=false;
         cardView=null;
         speakTop=null;
+        immersiveTopChrome=null;
+        immersiveBottomHost=null;
+        stackLayer1=null;
+        stackLayer2=null;
+        WordUi.systemBars(this);
         ui.startModal(practice?"任意复习":taskTitle);
         LinearLayout body=ui.body;
 
@@ -953,7 +1555,7 @@ public final class ReviewActivity extends ScreenActivity {
         hero.setPadding(0,ui.dp(Theme.SPACE_32),0,0);
         FrameLayout halo=new FrameLayout(this);
         halo.setBackground(Theme.oval(Theme.PRIMARY_SOFT));
-        halo.addView(ui.icon(R.drawable.ic_circle_check,Theme.PRIMARY),new FrameLayout.LayoutParams(ui.dp(30),ui.dp(30),Gravity.CENTER));
+        halo.addView(ui.icon(R.drawable.ic_circle_check,Theme.ACCENT_TEXT),new FrameLayout.LayoutParams(ui.dp(30),ui.dp(30),Gravity.CENTER));
         hero.addView(halo,new LinearLayout.LayoutParams(ui.dp(68),ui.dp(68)));
         TextView title=ui.type(practice?"这次练习结束了":"本轮已看完",Theme.T_TITLE);
         title.setGravity(Gravity.CENTER);

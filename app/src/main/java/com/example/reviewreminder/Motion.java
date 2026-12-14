@@ -11,6 +11,7 @@ import android.transition.ChangeBounds;
 import android.transition.Fade;
 import android.transition.TransitionManager;
 import android.transition.TransitionSet;
+import android.view.Choreographer;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -150,6 +151,7 @@ final class Motion {
     static void press(View v,float scale){
         if(!(v.getBackground() instanceof android.graphics.drawable.RippleDrawable))Theme.applyRipple(v,v.getBackground());
         v.setOnTouchListener((view,event)->{
+            if(!view.isEnabled())return false;
             int action=event.getActionMasked();
             if(action==MotionEvent.ACTION_DOWN){
                 Feedback.press(view);
@@ -192,6 +194,69 @@ final class Motion {
         float towardTarget=delta*velocityXPx>0f?Math.abs(velocityXPx):0f;
         int dur=settleDuration(Math.abs(delta),towardTarget,90,150);
         v.animate().translationX(targetX).alpha(0f).setStartDelay(0).setDuration(dur).setInterpolator(EASE_OUT).withEndAction(next).start();
+    }
+
+    /**
+     * Stacked deck fly-out with velocity handoff: carries release horizontal velocity smoothly
+     * off-screen with gentle tilt; falls back to crisp EASE when triggered by fallback buttons.
+     */
+    static void stackedFlyOut(View v,float targetX,float targetRot,float velocityXPx,Runnable next){
+        if(v==null){if(next!=null)next.run();return;}
+        v.animate().withEndAction(null).cancel();
+        if(!enabled(v.getContext())){
+            v.setTranslationX(0f);v.setTranslationY(0f);v.setRotation(0f);v.setAlpha(1f);
+            if(next!=null)next.run();
+            return;
+        }
+        float delta=targetX-v.getTranslationX();
+        float towardTarget=delta*velocityXPx>0f?Math.abs(velocityXPx):0f;
+        boolean flung=towardTarget>1f;
+        int dur=flung?settleDuration(Math.abs(delta),towardTarget,110,190):180;
+        v.animate().translationX(targetX).rotation(targetRot).alpha(0f)
+            .setStartDelay(0).setDuration(dur).setInterpolator(flung?EASE_OUT:EASE)
+            .withEndAction(next).start();
+    }
+
+    /**
+     * Stacked card elastic rebound to rest (0,0,rot=0,scale=1): honors reverse flick velocity via
+     * EASE_OUT and uses subtle 1.04f overshoot on gentle release; snaps immediately under reduced motion.
+     */
+    static void stackedRebound(View v,float velocityXPx){
+        if(v==null)return;
+        v.animate().withEndAction(null).cancel();
+        if(!enabled(v.getContext())){
+            v.setTranslationX(0f);v.setTranslationY(0f);v.setRotation(0f);v.setScaleX(1f);v.setScaleY(1f);
+            return;
+        }
+        float curX=v.getTranslationX();
+        float towardZero=curX*velocityXPx<0f?Math.abs(velocityXPx):0f;
+        boolean flungBack=towardZero>Theme.dp(v.getContext(),240);
+        int dur=settleDuration(Math.abs(curX),towardZero,150,220);
+        android.animation.TimeInterpolator interp=flungBack?EASE_OUT:new android.view.animation.OvershootInterpolator(1.04f);
+        v.animate().translationX(0f).translationY(0f).rotation(0f).scaleX(1f).scaleY(1f)
+            .setStartDelay(0).setDuration(dur).setInterpolator(interp).withEndAction(null).start();
+    }
+
+    /** Promotes or restores a stacked deck background layer smoothly; snaps under reduced motion. */
+    static void stackedLayerTo(View v,float scaleX,float transY,float alpha,int durMs){
+        if(v==null)return;
+        v.animate().withEndAction(null).cancel();
+        if(!enabled(v.getContext())){
+            v.setScaleX(scaleX);v.setTranslationY(transY);v.setAlpha(alpha);
+            return;
+        }
+        v.animate().scaleX(scaleX).translationY(transY).alpha(alpha)
+            .setStartDelay(0).setDuration(durMs).setInterpolator(EASE_OUT).withEndAction(null).start();
+    }
+
+    /** Promotes the newly revealed top card of a stacked deck from layer-1 resting geometry. */
+    static void stackedEnter(View v){
+        if(v==null)return;
+        v.animate().withEndAction(null).cancel();
+        if(!enabled(v.getContext())){v.setScaleX(1f);v.setTranslationY(0f);v.setAlpha(1f);return;}
+        v.setScaleX(0.94f);
+        v.setTranslationY(Theme.dp(v.getContext(),11));
+        v.animate().scaleX(1f).translationY(0f).setStartDelay(0).setDuration(180).setInterpolator(EASE_OUT).withEndAction(null).start();
     }
 
     /** Short asymmetric fade-out with optional vertical drift (e.g. Notice dismiss, swipe cue). */
@@ -280,6 +345,156 @@ final class Motion {
         }else if(motion&&pill.getAlpha()>0f){
             pill.animate().alpha(0f).scaleX(.95f).setStartDelay(0).setDuration(Theme.LEAVE_MS).setInterpolator(EASE_IN).withEndAction(null).start();
         }else{pill.setAlpha(0f);pill.setScaleX(1f);}
+    }
+
+    /**
+     * Spring-physics driver for the floating liquid-glass tab bar's sliding lens.
+     *
+     * Integrates a slightly underdamped 2nd-order spring (stiffness 360, damping 25.5, zeta ~0.67)
+     * on Choreographer vsync frames so tab switches stretch organically with velocity, gently
+     * overshoot, and settle without rigid linear gliding. Interrupting mid-flight keeps live
+     * position and velocity; reduced-motion snaps immediately to rest with zero frames.
+     */
+    static final class SpringLens implements Choreographer.FrameCallback {
+        private static final float STIFFNESS=360f;
+        private static final float DAMPING=25.5f;
+        private static final float MAX_STRETCH=0.15f;
+        private static final float PRESS_SWELL=0.045f;
+
+        private final View lens;
+        private float x,vx,targetX;
+        private float stretch,swell,targetSwell;
+        private boolean running,dragging;
+        private long lastFrameNanos;
+
+        SpringLens(View lens){this.lens=lens;}
+
+        /** Snaps immediately (used on initial layout, resize, or reduced motion). */
+        void snapTo(float px){
+            cancel();
+            dragging=false;
+            x=targetX=px;
+            vx=0f;
+            stretch=0f;
+            swell=targetSwell=0f;
+            apply();
+        }
+
+        /** Moves the lens to {@code px} via spring physics, preserving live velocity if interrupted. */
+        void animateTo(float px,boolean animate){
+            dragging=false;
+            targetX=px;
+            if(!animate||!enabled(lens.getContext())){
+                snapTo(px);
+                return;
+            }
+            start();
+        }
+
+        /** Releases a horizontal drag into the target slot, handing off finger velocity into the spring. */
+        void flingTo(float px,float velocityXPx){
+            dragging=false;
+            targetX=px;
+            targetSwell=0f;
+            if(!enabled(lens.getContext())){
+                snapTo(px);
+                return;
+            }
+            float maxV=Theme.dp(lens.getContext(),2200);
+            vx=Math.max(-maxV,Math.min(maxV,velocityXPx));
+            start();
+        }
+
+        /** Direct 1:1 follow during an active horizontal scrub across the floating tab bar. */
+        void dragTo(float px,float instantVx){
+            dragging=true;
+            cancel();
+            x=targetX=px;
+            float density=lens.getResources().getDisplayMetrics().density;
+            float speedDp=Math.abs(instantVx)/Math.max(1f,density);
+            stretch=Math.min(MAX_STRETCH*0.75f,speedDp/2800f);
+            swell=targetSwell=1f;
+            apply();
+        }
+
+        /** Subtle liquid glass magnification swell on press down; eases back on release. */
+        void setPressed(boolean pressed){
+            if(dragging)return;
+            targetSwell=pressed?1f:0f;
+            if(!enabled(lens.getContext())){
+                swell=0f;
+                apply();
+                return;
+            }
+            start();
+        }
+
+        float currentX(){return x;}
+
+        void cancel(){
+            if(running){
+                Choreographer.getInstance().removeFrameCallback(this);
+                running=false;
+            }
+            lastFrameNanos=0L;
+        }
+
+        private void start(){
+            if(running)return;
+            running=true;
+            lastFrameNanos=0L;
+            Choreographer.getInstance().postFrameCallback(this);
+        }
+
+        @Override public void doFrame(long frameTimeNanos){
+            if(!running)return;
+            if(!lens.isAttachedToWindow()){
+                cancel();
+                return;
+            }
+            float dt=lastFrameNanos==0L?(1f/60f):((frameTimeNanos-lastFrameNanos)/1_000_000_000f);
+            lastFrameNanos=frameTimeNanos;
+            dt=Math.max(0.001f,Math.min(0.032f,dt));
+
+            // Two semi-implicit Euler sub-steps keep spring integration stable even on 30fps frames.
+            float subDt=dt*0.5f;
+            for(int s=0;s<2;s++){
+                float force=STIFFNESS*(targetX-x)-DAMPING*vx;
+                vx+=force*subDt;
+                x+=vx*subDt;
+            }
+
+            float density=lens.getResources().getDisplayMetrics().density;
+            float speedDp=Math.abs(vx)/Math.max(1f,density);
+            float desiredStretch=Math.min(MAX_STRETCH,speedDp/2200f);
+            float stretchLerp=Math.min(1f,dt*26f);
+            stretch+=(desiredStretch-stretch)*stretchLerp;
+
+            float swellLerp=Math.min(1f,dt*22f);
+            swell+=(targetSwell-swell)*swellLerp;
+
+            boolean posSettled=Math.abs(targetX-x)<0.25f&&Math.abs(vx)<2.5f;
+            boolean scaleSettled=stretch<0.0015f&&Math.abs(targetSwell-swell)<0.003f;
+            if(posSettled&&scaleSettled){
+                x=targetX;
+                vx=0f;
+                stretch=0f;
+                swell=targetSwell;
+                apply();
+                cancel();
+                return;
+            }
+
+            apply();
+            Choreographer.getInstance().postFrameCallback(this);
+        }
+
+        private void apply(){
+            lens.setTranslationX(x);
+            float p=swell*PRESS_SWELL;
+            lens.setScaleX(1f+stretch+p);
+            lens.setScaleY(1f-stretch*0.32f+p*0.85f);
+        }
     }
 
     /** Counts a number up for statistics; enforces tabular figures and respects reduced motion. */

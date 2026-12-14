@@ -234,7 +234,7 @@ public final class SpellingActivity extends ScreenActivity {
             ui.gap(card, Theme.SPACE_16);
             exampleView = ui.type(cloze(example, english), Theme.T_CALLOUT);
             exampleView.setTypeface(Theme.SERIF_ITALIC);
-            exampleView.setTextSize(15);
+            exampleView.setTextSize(Theme.BODY_SIZE);
             exampleView.setGravity(Gravity.CENTER);
             card.addView(exampleView, WordUi.lp());
         }
@@ -246,7 +246,7 @@ public final class SpellingActivity extends ScreenActivity {
         answer.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         answer.setImeOptions(EditorInfo.IME_ACTION_DONE);
         answer.setTypeface(Theme.SERIF);
-        answer.setTextSize(24);
+        answer.setTextSize(Theme.TITLE_SIZE);
         answer.setHint(sansHint("输入英文单词", 16));
         answer.setGravity(Gravity.CENTER);
         answer.setPadding(ui.dp(Theme.SPACE_16), ui.dp(Theme.SPACE_12), ui.dp(Theme.SPACE_16), ui.dp(Theme.SPACE_12));
@@ -402,7 +402,7 @@ public final class SpellingActivity extends ScreenActivity {
         answerInput.setCursorVisible(false);
         hint.setVisibility(View.GONE);
         int fill = correct ? Theme.PRIMARY_SOFT : Theme.DANGER_SOFT;
-        int ink = correct ? Theme.PRIMARY : Theme.DANGER;
+        int ink = correct ? Theme.ACCENT_TEXT : Theme.DANGER;
         answerInput.setBackground(Theme.shape(this, fill, Theme.RADIUS_FIELD));
         answerInput.setTextColor(ink);
         int flags = answerInput.getPaintFlags();
@@ -423,12 +423,12 @@ public final class SpellingActivity extends ScreenActivity {
         if (correct && !assisted) {
             LinearLayout line = ui.row();
             line.setGravity(Gravity.CENTER);
-            ImageView mark = ui.icon(R.drawable.ic_circle_check, Theme.PRIMARY);
+            ImageView mark = ui.icon(R.drawable.ic_circle_check, Theme.ACCENT_TEXT);
             LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(ui.dp(Theme.ICON_SMALL), ui.dp(Theme.ICON_SMALL));
             mp.rightMargin = ui.dp(Theme.SPACE_8);
             line.addView(mark, mp);
             TextView label = ui.type(outcome.completedWord ? "独立拼写完成" : "正确 · 还需再独立拼对一次", Theme.T_LABEL);
-            label.setTextColor(Theme.PRIMARY);
+            label.setTextColor(Theme.ACCENT_TEXT);
             line.addView(label);
             verdict.addView(line, WordUi.lp());
         } else if (assisted) {
@@ -519,7 +519,7 @@ public final class SpellingActivity extends ScreenActivity {
         card.setPadding(ui.dp(Theme.SPACE_8), ui.dp(Theme.SPACE_24), ui.dp(Theme.SPACE_8), ui.dp(Theme.SPACE_20));
         LinearLayout stats = ui.row();
         stats.setGravity(Gravity.TOP);
-        stat(stats, session.correctCount(), "答对", session.correctCount() > 0 ? Theme.PRIMARY : Theme.INK);
+        stat(stats, session.correctCount(), "答对", session.correctCount() > 0 ? Theme.ACCENT_TEXT : Theme.INK);
         stat(stats, session.wrongCount(), "拼错", session.wrongCount() > 0 ? Theme.DANGER : Theme.INK);
         stat(stats, session.skippedCount(), "跳过", Theme.INK_2);
         card.addView(stats, WordUi.lp());
