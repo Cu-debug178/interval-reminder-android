@@ -31,8 +31,13 @@ final class Segmented extends FrameLayout {
         setMinimumHeight(Theme.dp(c,Theme.TOUCH));
         setBackground(Theme.shape(c,Theme.SUNK,Theme.RADIUS_FIELD));
         // Concentric inner corner radius: outer RADIUS_FIELD (14dp) − track padding (3dp) = 11dp.
+        // The thumb is a plain View with no intrinsic size, so a MATCH_PARENT height would make it take
+        // whatever bound the parent hands down (View.getDefaultSize returns the AT_MOST size): on a page
+        // shorter than the viewport, fillViewport re-measures the body with an exact height and the whole
+        // control stretches to fill the screen, pushing everything after it out of view. Fixed height keeps
+        // the track at its designed 48dp (42dp row + 3dp padding each side) on every screen size.
         thumb=new View(c);thumb.setBackground(Theme.shape(c,Theme.SURFACE,Theme.RADIUS_FIELD-TRACK_PAD_DP));thumb.setElevation(Theme.dp(c,1));
-        addView(thumb,new FrameLayout.LayoutParams(0,-1));
+        addView(thumb,new FrameLayout.LayoutParams(0,Theme.dp(c,LABEL_HEIGHT_DP)));
         labels=new LinearLayout(c);labels.setOrientation(LinearLayout.HORIZONTAL);
         addView(labels,new FrameLayout.LayoutParams(-1,Theme.dp(c,LABEL_HEIGHT_DP)));
         labels.setElevation(Theme.dp(c,2)); // labels must draw above the elevated thumb

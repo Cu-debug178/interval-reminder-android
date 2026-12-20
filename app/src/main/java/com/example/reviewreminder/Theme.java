@@ -88,8 +88,40 @@ final class Theme {
 
     static void apply(Context c){
         AppTheme theme=AppThemeStore.load(c);
-        boolean dark=theme.resolveDark(AppThemeStore.isSystemNight(c));
-        applyPalette(AppTheme.paletteFor(theme.style,dark));
+        boolean systemNight=AppThemeStore.isSystemNight(c);
+        applyPalette(theme.palette(systemNight));
+        applyGlassMode(theme.glassMode,theme.resolveDark(systemNight));
+    }
+
+    /**
+     * Resolves the navigation glass tokens for the user's chosen mode.
+     *
+     * adaptive keeps the translucent shell (content scrolling underneath stays visible, icons stay
+     * legible through the fill); frosted raises the fill toward opaque so only a hint of the content
+     * shows; solid is the opaque fallback for anyone who finds any translucency distracting. Android
+     * exposes no public "reduce transparency" switch, so this is an in-app choice rather than a
+     * system mirror; the capsule stays a single glass layer in every mode.
+     */
+    static void applyGlassMode(String mode,boolean darkSurface){
+        if(AppTheme.GLASS_SOLID.equals(mode)){
+            GLASS_BG=SURFACE;
+            GLASS_SHEEN_TOP=0;
+            GLASS_HIGHLIGHT=darkSurface?alpha(0xFFFFFFFF,0.10f):alpha(0xFFFFFFFF,0.60f);
+            GLASS_BORDER=HAIRLINE;
+            GLASS_SHADOW=darkSurface?0x8C000000:alpha(INK,0.18f);
+            GLASS_LENS_BG=PRIMARY_SOFT;
+            GLASS_LENS_SHEEN=0;
+            GLASS_LENS_STROKE=alpha(PRIMARY,darkSurface?0.30f:0.14f);
+        }else if(AppTheme.GLASS_FROSTED.equals(mode)){
+            GLASS_BG=darkSurface?alpha(SURFACE,0.94f):alpha(SURFACE,0.95f);
+            GLASS_SHEEN_TOP=alpha(0xFFFFFFFF,darkSurface?0.06f:0.36f);
+            GLASS_HIGHLIGHT=alpha(0xFFFFFFFF,darkSurface?0.16f:0.70f);
+            GLASS_BORDER=darkSurface?alpha(0xFFFFFFFF,0.13f):alpha(INK,0.09f);
+            GLASS_SHADOW=darkSurface?0x8C000000:alpha(INK,0.18f);
+            GLASS_LENS_BG=darkSurface?alpha(PRIMARY_SOFT,0.98f):alpha(PRIMARY_SOFT,0.97f);
+            GLASS_LENS_SHEEN=alpha(0xFFFFFFFF,darkSurface?0.06f:0.36f);
+            GLASS_LENS_STROKE=alpha(PRIMARY,darkSurface?0.30f:0.14f);
+        }
     }
 
     static void applyPalette(AppTheme.Palette p){

@@ -1,5 +1,6 @@
 package com.example.reviewreminder;
 
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
@@ -14,6 +15,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -331,8 +333,7 @@ public final class CardStyleActivity extends ScreenActivity {
         CardSurfaceView.attachBottomSlot(this, card, draft, palette, compact);
 
         if (stacked) {
-            android.widget.FrameLayout stackFrame = new android.widget.FrameLayout(this);
-            stackFrame.setClipChildren(false);
+            StackFrame stackFrame = new StackFrame(this);
             int stepPx = ui.dp(9);
             int layer1Bg = previewPal.surface;
             int layer2Bg = previewPal.sunk;
@@ -381,6 +382,64 @@ public final class CardStyleActivity extends ScreenActivity {
             stage.addView(card, WordUi.lp());
         }
         previewHost.addView(stage, WordUi.lp());
+    }
+
+    /**
+     * Stack preview frame: sizes itself to the card on top and stretches the layers behind it to that
+     * same height, so the stack peeks out below the card exactly as it does on the real review deck.
+     *
+     * A plain View with MATCH_PARENT height takes whatever bound the parent hands down
+     * (View.getDefaultSize returns the AT_MOST size), so inside this wrap-content stage the two back
+     * layers inflated to the whole screen as soon as the page was shorter than the viewport: the
+     * ScrollView's fillViewport then re-measures the body with an exact height, the page clamps to the
+     * viewport and every control below the preview is pushed out of reach. Same failure the Segmented
+     * thumb had before it was given a fixed height; measuring the card first keeps the stack at card
+     * size on every screen.
+     */
+    private static final class StackFrame extends FrameLayout {
+        StackFrame(Context c) {
+            super(c);
+            setClipChildren(false);
+        }
+
+        @Override protected void onMeasure(int wSpec, int hSpec) {
+            View card = null;
+            for (int i = 0; i < getChildCount(); i++) {
+                View v = getChildAt(i);
+                if (v instanceof CardSurfaceView) { card = v; break; }
+            }
+            if (card == null) { super.onMeasure(wSpec, hSpec); return; }
+            int hMode = MeasureSpec.getMode(hSpec), hSize = MeasureSpec.getSize(hSpec);
+            int wMode = MeasureSpec.getMode(wSpec), wSize = MeasureSpec.getSize(wSpec);
+            int availW = Math.max(0, wSize - getPaddingLeft() - getPaddingRight());
+            // The card gets the spec the plain FrameLayout would have handed it (bound minus padding and
+            // margins), never UNSPECIFIED: its content column is a 0dp weighted child, which collapses to
+            // zero under UNSPECIFIED and would clip the headword.
+            FrameLayout.LayoutParams cardLp = (FrameLayout.LayoutParams) card.getLayoutParams();
+            int cardW = Math.max(0, availW - cardLp.leftMargin - cardLp.rightMargin);
+            card.measure(
+                wMode == MeasureSpec.UNSPECIFIED ? MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+                    : MeasureSpec.makeMeasureSpec(cardW, MeasureSpec.EXACTLY),
+                hMode == MeasureSpec.UNSPECIFIED ? MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+                    : MeasureSpec.makeMeasureSpec(Math.max(0, hSize - getPaddingTop() - getPaddingBottom()
+                        - cardLp.topMargin - cardLp.bottomMargin), MeasureSpec.AT_MOST));
+            // The card's bottom margin is the room the layers peek out into.
+            int h = card.getMeasuredHeight() + cardLp.topMargin + cardLp.bottomMargin;
+            for (int i = 0; i < getChildCount(); i++) {
+                View v = getChildAt(i);
+                if (v == card) continue;
+                FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) v.getLayoutParams();
+                v.measure(
+                    wMode == MeasureSpec.UNSPECIFIED ? MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+                        : MeasureSpec.makeMeasureSpec(Math.max(0, availW - p.leftMargin - p.rightMargin), MeasureSpec.EXACTLY),
+                    MeasureSpec.makeMeasureSpec(Math.max(0, h - p.topMargin - p.bottomMargin), MeasureSpec.EXACTLY));
+            }
+            // resolveSize answers an AT_MOST spec with the content height (the case that inflated before)
+            // and an exact spec with the exact size, so the frame behaves like any other child here.
+            setMeasuredDimension(
+                resolveSize(availW + getPaddingLeft() + getPaddingRight(), wSpec),
+                resolveSize(h + getPaddingTop() + getPaddingBottom(), hSpec));
+        }
     }
 
     private void renderBgDetails(boolean imageTabSelected) {
@@ -467,6 +526,13 @@ public final class CardStyleActivity extends ScreenActivity {
             hsv.setHorizontalScrollBarEnabled(false);
             hsv.addView(row);
             bgDetailHost.addView(hsv, WordUi.lp());
+            // The free-colour chip gets its own line instead of joining the scrolling row: at 360dp the
+            // three curated chips already fill the row exactly, so a chip appended to it would sit
+            // entirely off-screen with nothing hinting that the row scrolls at all.
+            boolean custom = CardStyle.isCustomColor(draft.backgroundPreset);
+            View free = swatchChip("自定义", draft.solidColor(), draft.solidColor(), custom, v -> openColorPicker(false));
+            bgDetailHost.addView(free, ui.lpMargin(Theme.SPACE_8, 0));
+            ui.note(bgDetailHost, "任意颜色都可以选：文字会自动换成在这个底色上最清晰的一种。");
             return;
         }
 
@@ -487,10 +553,86 @@ public final class CardStyleActivity extends ScreenActivity {
             hsv.setHorizontalScrollBarEnabled(false);
             hsv.addView(row);
             bgDetailHost.addView(hsv, WordUi.lp());
+            // Own line rather than the tail of the scrolling row — same reason as the solid branch.
+            boolean custom = draft.hasCustomColor();
+            View free = swatchChip("自定义", draft.solidColor(), draft.gradientEndColor(), custom, v -> openColorPicker(true));
+            bgDetailHost.addView(free, ui.lpMargin(Theme.SPACE_8, 0));
+            if (custom) {
+                LinearLayout ends = ui.row();
+                Button startBtn = ui.secondaryButton("调整起始色", v -> openColorPicker(true, true));
+                Button endBtn = ui.secondaryButton("调整结束色", v -> openColorPicker(true, false));
+                ends.addView(startBtn, WordUi.weight());
+                LinearLayout.LayoutParams endLp = WordUi.weight();
+                endLp.leftMargin = ui.dp(Theme.SPACE_8);
+                ends.addView(endBtn, endLp);
+                bgDetailHost.addView(ends, ui.lpMargin(Theme.SPACE_12, 0));
+            }
+            ui.note(bgDetailHost, "渐变的两端需要落在相近的明暗范围内，这样同一套文字颜色在两端都清晰。");
             return;
         }
 
         ui.note(bgDetailHost, "默认纸面随系统浅色/暗色模式自动适配，保持最高对比度。");
+    }
+
+    /**
+     * Free-colour sheet. For a gradient the two endpoints are edited one at a time and shown
+     * together; the confirm action is disabled while no single ink can serve both ends, so an
+     * unreadable pair can never be applied.
+     */
+    private void openColorPicker(boolean gradient) {
+        openColorPicker(gradient, false);
+    }
+
+    private void openColorPicker(boolean gradient, boolean editStart) {
+        final CardStyle before = draft;
+        // Entering free-colour mode from a curated preset freezes that preset's colours as the
+        // starting point, so the two ends always have something concrete to be judged against.
+        if (gradient && !draft.hasCustomColor()) {
+            draft = draft.withCustomGradient(draft.solidColor(), draft.gradientEndColor());
+        }
+        final int startColor = gradient ? (editStart ? draft.solidColor() : draft.gradientEndColor()) : draft.solidColor();
+        final int companion = gradient ? (editStart ? draft.gradientEndColor() : draft.solidColor()) : 0;
+        ColorPickerPanel panel = new ColorPickerPanel(ui, startColor, companion);
+        final int[] picked = {startColor};
+        final boolean[] committed = {false};
+        // The slider callback needs the sheet's primary button, but the sheet is still being built;
+        // the array is filled before any slider can move.
+        final Sheet[] holder = new Sheet[1];
+
+        Sheet sheet = new Sheet(this)
+            .title(gradient ? (editStart ? "渐变起始色" : "渐变结束色") : "自定义纯色")
+            .content(panel.build(color -> {
+                picked[0] = color;
+                applyPicked(gradient, editStart, color);
+                // Live preview behind the scrim shows the real card as the colour is dialled in.
+                WordUi.enable(holder[0].primaryButton(), panel.readable());
+            }))
+            .secondary("取消", null)
+            .primaryIf("使用这个颜色", () -> {
+                if (!panel.readable()) return false;
+                committed[0] = true;
+                applyPicked(gradient, editStart, picked[0]);
+                renderBgDetails(false);
+                renderPreview();
+                return true;
+            })
+            // Cancel, outside tap and back all land here: the preview showed the new colour, so put
+            // the draft back to what it was rather than leaving a half-applied custom colour behind.
+            .onDismiss(() -> {
+                if (committed[0]) return;
+                draft = before;
+                renderPreview();
+            });
+        holder[0] = sheet;
+        sheet.show();
+        WordUi.enable(sheet.primaryButton(), panel.readable());
+    }
+
+    private void applyPicked(boolean gradient, boolean editStart, int color) {
+        if (!gradient) draft = draft.withCustomSolid(color);
+        else if (editStart) draft = draft.withCustomGradientStart(color);
+        else draft = draft.withCustomGradientEnd(color);
+        renderPreview();
     }
 
     private void renderBottomDetails(boolean imageTabSelected) {

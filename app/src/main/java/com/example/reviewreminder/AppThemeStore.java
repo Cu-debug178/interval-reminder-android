@@ -44,6 +44,6 @@ final class AppThemeStore {
 
     static String signature(Context c) {
         AppTheme t = load(c);
-        return t.style + "|" + t.nightMode + "|" + (t.resolveDark(isSystemNight(c)) ? "dark" : "light");
+        return t.style + "|" + t.nightMode + "|" + t.accent + "|" + t.glassMode + "|" + (t.resolveDark(isSystemNight(c)) ? "dark" : "light");
     }
 }
