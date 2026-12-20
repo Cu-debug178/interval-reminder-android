@@ -26,7 +26,18 @@ final class CardSurfaceView extends LinearLayout {
         final boolean darkSurface;
 
         Palette(boolean darkSurface, boolean photoBackground) {
+            this(darkSurface, photoBackground, null);
+        }
+
+        /**
+         * @param derived inks solved for a free user colour, or null for curated presets / photos / default
+         *                paper, which keep their hand-tuned pairs.
+         */
+        Palette(boolean darkSurface, boolean photoBackground, CardInk.Inks derived) {
             this.darkSurface = darkSurface;
+            // Locals first, finals assigned once: the curated pair is the baseline and a free colour
+            // may replace individual roles on top of it.
+            int ink, inkSecondary, inkMuted, hairline, chipFill, chipInk, accent, ripple, dotActive, dotInactive;
             if (darkSurface) {
                 ink = 0xFFF6F5F1;
                 inkSecondary = photoBackground ? 0xFFE6E4DE : 0xFFC5CBC7;
@@ -51,6 +62,33 @@ final class CardSurfaceView extends LinearLayout {
                 dotActive = Theme.DARK ? 0xFF1F5A4C : Theme.PRIMARY;
                 dotInactive = Theme.DARK ? 0xFFD2D0C8 : Theme.HAIRLINE;
             }
+            if (derived != null) {
+                // Free colours can sit at mid-grey where neither curated pair is readable, so the ink
+                // family and the accent are solved from contrast. Ripple wash and inactive dots are
+                // not text: they are washes of the solved ink itself rather than the app's hairline,
+                // because on mid-grey the readable ink can be the opposite of what the surface looks
+                // like and an opaque app hairline would not belong to the user's colour at all.
+                ink = derived.ink;
+                inkSecondary = derived.secondary;
+                inkMuted = derived.muted;
+                hairline = derived.hairline;
+                chipFill = derived.chipFill;
+                chipInk = derived.chipInk;
+                accent = derived.accent;
+                dotActive = derived.accent;
+                ripple = Theme.alpha(derived.ink, derived.lightInk ? .15f : .09f);
+                dotInactive = Theme.alpha(derived.ink, derived.lightInk ? .27f : .20f);
+            }
+            this.ink = ink;
+            this.inkSecondary = inkSecondary;
+            this.inkMuted = inkMuted;
+            this.hairline = hairline;
+            this.chipFill = chipFill;
+            this.chipInk = chipInk;
+            this.accent = accent;
+            this.ripple = ripple;
+            this.dotActive = dotActive;
+            this.dotInactive = dotInactive;
         }
     }
 
@@ -116,6 +154,16 @@ final class CardSurfaceView extends LinearLayout {
 
     Palette palette() {
         boolean isPhoto = CardStyle.BG_IMAGE.equals(style.backgroundMode) && bgBitmap != null;
+        // Free colours can sit at mid-grey where neither design ink is readable, so solve the ink
+        // family from contrast instead of reusing the curated dark/light pairs. The accent starts
+        // from the same pair the curated branch would have used, so a readable surface keeps the
+        // app's accent and only a hostile one gets pulled toward the ink.
+        if (!isPhoto && style.hasCustomColor()) {
+            CardInk.Inks derived = CardInk.forSurface(style.solidColor(), style.gradientEndColor(),
+                Theme.DARK ? CardInk.ACCENT_ON_LIGHT : Theme.ACCENT_TEXT,
+                Theme.DARK ? Theme.PRIMARY_TINT : CardInk.ACCENT_ON_DARK);
+            return new Palette(derived.lightInk, false, derived);
+        }
         boolean dark = isPhoto || style.isDarkSurface(darkMode);
         return new Palette(dark, isPhoto);
     }
@@ -169,15 +217,14 @@ final class CardSurfaceView extends LinearLayout {
         }
 
         if (CardStyle.BG_GRADIENT.equals(style.backgroundMode)) {
-            CardStyle.GradientPreset g = style.gradientPreset();
-            paint.setShader(new LinearGradient(0, 0, 0, h, g.startColor, g.endColor, Shader.TileMode.CLAMP));
+            paint.setShader(new LinearGradient(0, 0, 0, h, style.solidColor(), style.gradientEndColor(), Shader.TileMode.CLAMP));
             canvas.drawRect(0, 0, w, h, paint);
             paint.setShader(null);
             return;
         }
 
         if (CardStyle.BG_SOLID.equals(style.backgroundMode)) {
-            paint.setColor(style.solidPreset().color);
+            paint.setColor(style.solidColor());
             canvas.drawRect(0, 0, w, h, paint);
             return;
         }

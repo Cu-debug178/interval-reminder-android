@@ -30,6 +30,7 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -69,6 +70,12 @@ public class MainActivity extends ScreenActivity {
     private TextView categoryTitle;
     private View categoryShadow;
     private ScrollView scroll;
+    /**
+     * Bottom padding the scroll content needs so its last row clears the floating nav capsule.
+     * Written once by the shell (and again when window insets change); every re-render must reuse
+     * it rather than recompute a smaller one, or the last row of a long page ends up under the glass.
+     */
+    private int contentBottomPad;
     private final LinearLayout[] navItems=new LinearLayout[3];
     private final ImageView[] navIcons=new ImageView[3];
     private final TextView[] navLabels=new TextView[3];
@@ -86,6 +93,14 @@ public class MainActivity extends ScreenActivity {
     /** Plays profile statistics count-up only on the first visit; tab switches and refreshes stay static. */
     private boolean statsCountPlayed;
     private int profileScrollY;
+    /**
+     * Scroll offset per top-level tab. Apple tab bars keep each tab's scroll position when you
+     * switch away and back, so a tab switch must not jump to the top; re-tapping the current tab
+     * still scrolls to top (see goPage). Settings-category push/pop keeps using profileScrollY.
+     */
+    private final int[] tabScrollY=new int[3];
+    /** Scroll offset of the open settings category, kept across the rebuild a theme change causes. */
+    private int categoryScrollY;
 
     private interface Check { boolean get(); }
     private interface Draft { String value(); }
@@ -140,6 +155,10 @@ public class MainActivity extends ScreenActivity {
             completedExpanded=b.getBoolean("completedExpanded",true);
             calendarDate=b.getLong("calendarDate",System.currentTimeMillis());
             profileScrollY=b.getInt("profileScrollY",0);
+            tabScrollY[0]=b.getInt("tabScrollY0",0);
+            tabScrollY[1]=b.getInt("tabScrollY1",0);
+            tabScrollY[2]=b.getInt("tabScrollY2",0);
+            categoryScrollY=b.getInt("categoryScrollY",0);
             statsCountPlayed=b.getBoolean("statsCountPlayed",false);
         }else{
             int targetCat=getIntent().getIntExtra("openSettingsCategory",-1);
@@ -152,6 +171,10 @@ public class MainActivity extends ScreenActivity {
         Notice.setBottomOffset(this,92);
         renderPage(b==null);
         if(b==null)Motion.stagger(content);
+        // A settings category has its own offset: picking a style, accent or glass mode recreates the
+        // activity, and without this the long appearance page would jump back to the top after every tap.
+        else if(settingsCategory>=0)restoreScroll(categoryScrollY);
+        else restoreTabScroll();
         lastExactAllowed=Notifications.exactAllowed(this);
         exactStateKnown=true;
         if(!Store.prefs(this).getBoolean("setupComplete",false))getWindow().getDecorView().post(this::showSetupWizard);
@@ -159,12 +182,22 @@ public class MainActivity extends ScreenActivity {
 
     @Override protected void onSaveInstanceState(Bundle out){
         super.onSaveInstanceState(out);
+        // The visible page is captured now, not only when it is left: after a rotation the view tree
+        // is rebuilt at the top, and the last-left offset may be older than where the user is now.
+        // Inside a settings category the visible scroll is the category's, so the profile tab keeps
+        // the directory offset already stored in profileScrollY.
+        if(currentPage==2&&settingsCategory>=0)categoryScrollY=scroll.getScrollY();
+        else tabScrollY[currentPage]=scroll.getScrollY();
         out.putInt("page",currentPage);
+        out.putInt("categoryScrollY",categoryScrollY);
         out.putInt("settingsCategory",settingsCategory);
         out.putInt("completedFilter",completedFilter);
         out.putBoolean("completedExpanded",completedExpanded);
         out.putLong("calendarDate",calendarDate);
         out.putInt("profileScrollY",profileScrollY);
+        out.putInt("tabScrollY0",tabScrollY[0]);
+        out.putInt("tabScrollY1",tabScrollY[1]);
+        out.putInt("tabScrollY2",tabScrollY[2]);
         out.putBoolean("statsCountPlayed",statsCountPlayed);
     }
 
@@ -245,7 +278,8 @@ public class MainActivity extends ScreenActivity {
         scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
         content=new WordUi.Column(this);
         final int baseBottomPad=dp(120);
-        content.setPadding(dp(Theme.PAGE_PAD),dp(Theme.SPACE_12),dp(Theme.PAGE_PAD),baseBottomPad);
+        contentBottomPad=baseBottomPad;
+        content.setPadding(dp(Theme.PAGE_PAD),dp(Theme.SPACE_12),dp(Theme.PAGE_PAD),contentBottomPad);
         scroll.addView(content);
         categoryShadow=new View(this);
         categoryShadow.setBackgroundColor(Theme.HAIRLINE);
@@ -270,7 +304,8 @@ public class MainActivity extends ScreenActivity {
 
         stage.setOnApplyWindowInsetsListener((v,insets)->{
             int bottomInset=insets.getSystemWindowInsetBottom();
-            content.setPadding(dp(Theme.PAGE_PAD),dp(Theme.SPACE_12),dp(Theme.PAGE_PAD),baseBottomPad+bottomInset);
+            contentBottomPad=baseBottomPad+bottomInset;
+            content.setPadding(dp(Theme.PAGE_PAD),dp(Theme.SPACE_12),dp(Theme.PAGE_PAD),contentBottomPad);
             navLp.bottomMargin=baseNavMargin+bottomInset;
             navCapsule.setLayoutParams(navLp);
             return insets;
@@ -356,6 +391,8 @@ public class MainActivity extends ScreenActivity {
         for(int i=0;i<3;i++){
             boolean on=i==page;
             navItems[i].setSelected(on);
+            // Selection is carried by the lens, colour and weight, so screen readers need it spelled out too.
+            navItems[i].setContentDescription(on?NAV_NAMES[i]+"，已选中":NAV_NAMES[i]);
             navIcons[i].setImageTintList(ColorStateList.valueOf(on?Theme.ACCENT_TEXT:Theme.INK_3));
             navLabels[i].setTextColor(on?Theme.INK:Theme.INK_3);
             navLabels[i].setTypeface(on?Theme.MEDIUM:Theme.REGULAR);
@@ -497,13 +534,10 @@ public class MainActivity extends ScreenActivity {
             resetTracker();
             int target=commit?hoveredPage:currentPage;
             if(commit&&target!=currentPage&&!changingPage){
-                if(currentPage==2&&settingsCategory>=0){
-                    if(!commitSettings()){
-                        paintNavLabels(currentPage);
-                        if(navSpring!=null&&navSlotWidth>0)navSpring.flingTo(navSlotWidth*currentPage,vx);
-                        return;
-                    }
-                    settingsCategory=-1;
+                if(!rememberOutgoingTab()){
+                    paintNavLabels(currentPage);
+                    if(navSpring!=null&&navSlotWidth>0)navSpring.flingTo(navSlotWidth*currentPage,vx);
+                    return;
                 }
                 navigateWithVelocity(target,vx);
             }else{
@@ -528,14 +562,30 @@ public class MainActivity extends ScreenActivity {
         if(changingPage)return;
         if(page==currentPage){
             if(page==2&&settingsCategory>=0)leaveSettingsCategory();
-            else scroll.smoothScrollTo(0,0);
+            else{tabScrollY[currentPage]=0;scroll.smoothScrollTo(0,0);}
             return;
         }
-        if(currentPage==2&&settingsCategory>=0){
-            if(!commitSettings())return;
-            settingsCategory=-1;
-        }
+        if(!rememberOutgoingTab())return;
         navigate(page);
+    }
+
+    /**
+     * Captures what the outgoing tab should look like when it is shown again, before any content
+     * swap. Inside a settings category the visible scroll belongs to the category page, so the
+     * profile tab's remembered position is the settings directory's ({@code profileScrollY}) — and
+     * the category has to commit its draft first. Returns false when that commit is refused, which
+     * cancels the tab switch.
+     */
+    private boolean rememberOutgoingTab(){
+        if(currentPage==2&&settingsCategory>=0){
+            categoryScrollY=0;
+            if(!commitSettings())return false;
+            tabScrollY[2]=profileScrollY;
+            settingsCategory=-1;
+        }else{
+            tabScrollY[currentPage]=scroll.getScrollY();
+        }
+        return true;
     }
 
     private void navigate(int page){
@@ -544,9 +594,7 @@ public class MainActivity extends ScreenActivity {
         paintNav(page,true);
         Motion.leave(content,direction,()->{
             if(isFinishing()||isDestroyed())return;
-            currentPage=page;
-            if(page!=2)settingsCategory=-1;
-            render();
+            switchToPage(page);
             Motion.enter(content,direction);
             changingPage=false;
         });
@@ -560,16 +608,37 @@ public class MainActivity extends ScreenActivity {
         if(navSpring!=null&&navSlotWidth>0)navSpring.flingTo(navSlotWidth*page,velocityXPx);
         Motion.leave(content,direction,()->{
             if(isFinishing()||isDestroyed())return;
-            currentPage=page;
-            if(page!=2)settingsCategory=-1;
-            render();
+            switchToPage(page);
             Motion.enter(content,direction);
             changingPage=false;
         });
     }
 
-    /** Fresh render (new page): scroll to top, count-ups may play. */
+    /**
+     * Swaps to another top-level tab: fresh render, then that tab's own remembered scroll offset.
+     * The outgoing tab was already captured by {@link #rememberOutgoingTab()} before the swap.
+     */
+    private void switchToPage(int page){
+        currentPage=page;
+        if(page!=2)settingsCategory=-1;
+        renderPage(true);
+        restoreTabScroll();
+    }
+
+    /** Fresh render (new page or newly opened settings category): scroll to top, count-ups may play. */
     private void render(){renderPage(true);scroll.scrollTo(0,0);}
+
+    private void restoreTabScroll(){restoreScroll(tabScrollY[currentPage]);}
+
+    /**
+     * Content height is only known after the new page is measured, so the offset is re-applied
+     * post-layout; without this the ScrollView clamps the first attempt back to 0.
+     */
+    private void restoreScroll(int y){
+        if(y<=0){scroll.scrollTo(0,0);return;}
+        scroll.scrollTo(0,y);
+        scroll.post(()->scroll.scrollTo(0,y));
+    }
 
     /** In-place refresh after data changes: keeps scroll, no entrance motion. */
     private void renderAtScroll(){
@@ -606,12 +675,15 @@ public class MainActivity extends ScreenActivity {
         if(categoryBar==null)return;
         boolean inCategory=currentPage==2&&settingsCategory>=0&&settingsCategory<settingNames().length;
         categoryBar.setVisibility(inCategory?View.VISIBLE:View.GONE);
+        // The bottom padding is the shell's, not this page's: the nav capsule floats over every tab
+        // and every settings category alike, so a category's last control needs the same clearance.
+        // (A fixed 40dp here left the last ~28dp under the glass — the capsule alone takes 68dp.)
         if(inCategory){
             categoryTitle.setText(settingNames()[settingsCategory]);
-            content.setPadding(dp(Theme.PAGE_PAD),dp(Theme.SPACE_4),dp(Theme.PAGE_PAD),dp(Theme.SPACE_40));
+            content.setPadding(dp(Theme.PAGE_PAD),dp(Theme.SPACE_4),dp(Theme.PAGE_PAD),contentBottomPad);
         }else{
             categoryShadow.setAlpha(0f);
-            content.setPadding(dp(Theme.PAGE_PAD),dp(Theme.SPACE_12),dp(Theme.PAGE_PAD),dp(Theme.SPACE_40));
+            content.setPadding(dp(Theme.PAGE_PAD),dp(Theme.SPACE_12),dp(Theme.PAGE_PAD),contentBottomPad);
         }
     }
 
@@ -1866,6 +1938,9 @@ public class MainActivity extends ScreenActivity {
         if(changingPage)return;
         profileScrollY=scroll.getScrollY();
         settingsCategory=category;
+        // A freshly opened category starts at the top; the remembered offset only belongs to the
+        // category it was captured in, so it must not leak into this one after a rotation.
+        categoryScrollY=0;
         render();
         Motion.enter(content,1);
     }
@@ -1985,6 +2060,36 @@ public class MainActivity extends ScreenActivity {
         }
         content.addView(styleGroup,WordUi.lp());
 
+        ui.section(content,"强调色",null);
+        LinearLayout accentGroup=ui.group();
+        LinearLayout accentBox=ui.col();
+        accentBox.setPadding(dp(Theme.ROW_PAD),dp(14),dp(Theme.ROW_PAD),dp(Theme.ROW_PAD));
+        TextView accentTitle=ui.type("按钮与选中态的强调色",Theme.T_BODY);
+        accentTitle.setTypeface(Theme.MEDIUM);
+        accentBox.addView(accentTitle);
+        accentBox.addView(accentSwatches(current),margins(-1,-2,0,Theme.SPACE_12,0,0));
+        accentGroup.addView(accentBox,WordUi.lp());
+        content.addView(accentGroup,WordUi.lp());
+        ui.note(content,"「跟随风格」使用当前视觉风格自带的强调色；也可以固定为某一种，颜色会自动适配浅色与深色。");
+
+        ui.section(content,"导航栏外观",null);
+        LinearLayout glassGroup=ui.group();
+        LinearLayout glassBox=ui.col();
+        glassBox.setPadding(dp(Theme.ROW_PAD),dp(14),dp(Theme.ROW_PAD),dp(Theme.ROW_PAD));
+        TextView glassTitle=ui.type("底部导航的玻璃效果",Theme.T_BODY);
+        glassTitle.setTypeface(Theme.MEDIUM);
+        glassBox.addView(glassTitle);
+        int glassIdx=AppTheme.GLASS_FROSTED.equals(current.glassMode)?1:(AppTheme.GLASS_SOLID.equals(current.glassMode)?2:0);
+        Segmented glassSeg=ui.segmented(new String[]{"自适应","磨砂","不透明"},glassIdx,idx->{
+            String next=idx==1?AppTheme.GLASS_FROSTED:(idx==2?AppTheme.GLASS_SOLID:AppTheme.GLASS_ADAPTIVE);
+            if(next.equals(AppThemeStore.load(this).glassMode))return;
+            applyGlobalTheme(AppThemeStore.load(this).withGlassMode(next));
+        });
+        glassBox.addView(glassSeg,margins(-1,-2,0,Theme.SPACE_12,0,0));
+        glassGroup.addView(glassBox,WordUi.lp());
+        content.addView(glassGroup,WordUi.lp());
+        ui.note(content,"自适应保留半透明玻璃，内容可从下方穿过；磨砂提高不透明度；不透明完全取消半透明，适合对透明效果敏感或低性能设备。");
+
         ui.section(content,"明暗模式",null);
         LinearLayout nightGroup=ui.group();
         int nightIdx=AppTheme.NIGHT_LIGHT.equals(current.nightMode)?1:(AppTheme.NIGHT_DARK.equals(current.nightMode)?2:0);
@@ -2059,6 +2164,52 @@ public class MainActivity extends ScreenActivity {
             box.addView(dot,new FrameLayout.LayoutParams(dp(8),dp(8),Gravity.CENTER));
         }
         return box;
+    }
+
+    /**
+     * Accent picker. Each swatch is a 48dp touch target with a true-circle fill (circles stay
+     * circular per the shape rule); the active one also carries a check so selection is not colour-only.
+     * Six targets are 288dp, which is wider than the group's content on a 320dp phone, and the group
+     * clips to its outline — so the row scrolls sideways rather than losing its last swatch.
+     */
+    private View accentSwatches(AppTheme current){
+        LinearLayout row=ui.row();
+        row.setGravity(Gravity.START);
+        boolean dark=Theme.DARK;
+        for(AppTheme.AccentOption option:AppTheme.ACCENTS){
+            boolean selected=option.id.equals(current.accent);
+            boolean follow=AppTheme.ACCENT_THEME.equals(option.id);
+            int fill=follow?(dark?AppTheme.findStyle(current.style).darkPreviewAccent:AppTheme.findStyle(current.style).lightPreviewAccent)
+                :(dark?option.darkColor:option.color);
+
+            FrameLayout target=new FrameLayout(this);
+            target.setMinimumWidth(dp(Theme.TOUCH));
+            target.setMinimumHeight(dp(Theme.TOUCH));
+            target.setContentDescription(option.label+(selected?"，已选中":""));
+            View disc=new View(this);
+            disc.setBackground(Theme.oval(fill));
+            disc.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            FrameLayout.LayoutParams discLp=new FrameLayout.LayoutParams(dp(30),dp(30),Gravity.CENTER);
+            target.addView(disc,discLp);
+            if(selected){
+                // White check on the disc reads on every accent in both modes; the tint is the one
+                // thing that follows the accent, the mark itself always contrasts with the fill.
+                ImageView mark=ui.icon(R.drawable.ic_check,Theme.ON_PRIMARY);
+                mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                target.addView(mark,new FrameLayout.LayoutParams(dp(16),dp(16),Gravity.CENTER));
+            }
+            clickable(target,v->{
+                if(option.id.equals(AppThemeStore.load(this).accent))return;
+                applyGlobalTheme(AppThemeStore.load(this).withAccent(option.id));
+            },.9f);
+            row.addView(target,new LinearLayout.LayoutParams(dp(Theme.TOUCH),dp(Theme.TOUCH)));
+        }
+        HorizontalScrollView scroller=new HorizontalScrollView(this);
+        scroller.setHorizontalScrollBarEnabled(false);
+        // Wrap-content on both axes: inside a horizontal scroller the child is measured with an
+        // unspecified width, and a match-parent height would stretch the row to the page height.
+        scroller.addView(row,new FrameLayout.LayoutParams(-2,-2));
+        return scroller;
     }
 
     private static TextView subtitleView(LinearLayout row){

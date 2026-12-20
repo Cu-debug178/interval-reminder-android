@@ -106,7 +106,10 @@ public final class CardStyle {
     public final String progressStyle;
 
     public final String backgroundMode;
+    public static final String CUSTOM_PREFIX = "custom_";
+
     public final String backgroundPreset;
+    public final String gradientEndPreset;
     public final String backgroundImage;
     public final String imageCrop;
     public final int overlayAlpha;
@@ -147,15 +150,49 @@ public final class CardStyle {
         String bottomPattern,
         String bottomImage
     ) {
+        this(layoutMode, progressStyle, backgroundMode, backgroundPreset, "", backgroundImage, imageCrop, overlayAlpha,
+            bottomMode, quoteText, quoteCredit, bottomPattern, bottomImage);
+    }
+
+    public CardStyle(
+        String layoutMode,
+        String progressStyle,
+        String backgroundMode,
+        String backgroundPreset,
+        String gradientEndPreset,
+        String backgroundImage,
+        String imageCrop,
+        int overlayAlpha,
+        String bottomMode,
+        String quoteText,
+        String quoteCredit,
+        String bottomPattern,
+        String bottomImage
+    ) {
         String normLayout = normalizeLayoutMode(layoutMode);
         String normProgress = normalizeProgressStyle(progressStyle);
         String normBg = normalizeBgMode(backgroundMode);
         String cleanBgImage = sanitizeImageName(backgroundImage);
         String cleanPreset = "";
+        String cleanEnd = "";
         if (BG_SOLID.equals(normBg)) {
-            cleanPreset = findSolid(backgroundPreset).id;
+            cleanPreset = normalizeSolidId(backgroundPreset);
         } else if (BG_GRADIENT.equals(normBg)) {
-            cleanPreset = findGradient(backgroundPreset).id;
+            // A gradient is either one curated pair or two free colours; mixing the two would be
+            // ambiguous to render, so a free start or end colour makes the whole gradient custom.
+            if (isCustomColor(backgroundPreset) || isCustomColor(gradientEndPreset)) {
+                cleanPreset = normalizeCustomId(backgroundPreset, "");
+                cleanEnd = normalizeCustomId(gradientEndPreset, "");
+                // A free endpoint is never paired with a colour the user did not choose: a missing
+                // or malformed partner takes the other endpoint, which is always readable because
+                // it is the same surface, instead of a curated default that can sit at the opposite
+                // end of the luminance axis (near-black next to pale paper).
+                if (cleanPreset.isEmpty()) cleanPreset = cleanEnd;
+                if (cleanEnd.isEmpty()) cleanEnd = cleanPreset;
+            } else {
+                cleanPreset = findGradient(backgroundPreset).id;
+                cleanEnd = "";
+            }
         } else if (BG_IMAGE.equals(normBg) && cleanBgImage.isEmpty()) {
             normBg = BG_DEFAULT;
         }
@@ -173,6 +210,7 @@ public final class CardStyle {
         this.progressStyle = normProgress;
         this.backgroundMode = normBg;
         this.backgroundPreset = cleanPreset;
+        this.gradientEndPreset = cleanEnd;
         this.backgroundImage = BG_IMAGE.equals(normBg) ? cleanBgImage : "";
         this.imageCrop = normalizeCrop(imageCrop);
         this.overlayAlpha = clampOverlay(overlayAlpha);
@@ -211,9 +249,88 @@ public final class CardStyle {
      */
     public boolean isDarkSurface(boolean appDark) {
         if (BG_IMAGE.equals(backgroundMode)) return true;
-        if (BG_SOLID.equals(backgroundMode)) return findSolid(backgroundPreset).dark;
-        if (BG_GRADIENT.equals(backgroundMode)) return findGradient(backgroundPreset).dark;
+        if (BG_SOLID.equals(backgroundMode)) return luminance(solidColor()) < 0.36;
+        if (BG_GRADIENT.equals(backgroundMode)) return (luminance(solidColor()) + luminance(gradientEndColor())) / 2 < 0.36;
         return appDark;
+    }
+
+    /** Start colour of the card background, whether curated or free. */
+    public int solidColor() {
+        if (isCustomColor(backgroundPreset)) return parseColor(backgroundPreset);
+        if (BG_GRADIENT.equals(backgroundMode)) return findGradient(backgroundPreset).startColor;
+        return findSolid(backgroundPreset).color;
+    }
+
+    /**
+     * End colour of the surface that is actually painted, which is what an ink solver has to be
+     * judged against. A gradient has a real second colour (free or curated); a solid paints one
+     * colour, so its end is that same colour. Falling back to a curated gradient's end for a solid
+     * would hand the solver a colour that is not on the card: a near-black solid would then have to
+     * share one ink with pale paper and end up with near-black text on near-black (≈1.2:1).
+     */
+    public int gradientEndColor() {
+        if (!BG_GRADIENT.equals(backgroundMode)) return solidColor();
+        if (isCustomColor(gradientEndPreset)) return parseColor(gradientEndPreset);
+        return findGradient(backgroundPreset).endColor;
+    }
+
+    public boolean hasCustomColor() {
+        return isCustomColor(backgroundPreset) || isCustomColor(gradientEndPreset);
+    }
+
+    /**
+     * True when a free two-colour gradient has no single ink that clears AA at both ends, so the
+     * headword or definition would lose contrast at one end. The picker refuses such a pair.
+     */
+    public boolean gradientNeedsOppositeInks() {
+        return BG_GRADIENT.equals(backgroundMode) && hasCustomColor()
+            && !CardInk.readableAtBothEnds(solidColor(), gradientEndColor());
+    }
+
+    public static boolean isCustomColor(String value) { return value != null && value.startsWith(CUSTOM_PREFIX); }
+
+    /** Canonical free-colour id: lowercase so it matches the normalized form stored in prefs. */
+    public static String customColor(int color) { return CUSTOM_PREFIX + String.format(Locale.US, "%06x", color & 0xFFFFFF); }
+
+    /**
+     * Free colour id → opaque ARGB. The hex tail must be exactly six digits: Integer.parseInt would
+     * happily accept a short tail ("bad" → 0xBAD) and silently produce a near-black card, so length
+     * and digits are validated here the same way {@link #normalizeCustomId} validates stored ids.
+     */
+    public static int parseColor(String value) {
+        if (!isCustomColor(value)) return findSolid(value).color;
+        if (value.length() != CUSTOM_PREFIX.length() + 6) return SOLIDS[0].color;
+        int color = 0;
+        for (int i = CUSTOM_PREFIX.length(); i < value.length(); i++) {
+            int digit = Character.digit(value.charAt(i), 16);
+            if (digit < 0) return SOLIDS[0].color;
+            color = (color << 4) | digit;
+        }
+        return 0xFF000000 | color;
+    }
+
+    private static String normalizeSolidId(String value) {
+        return normalizeCustomId(value, findSolid(value).id);
+    }
+
+    /** Keeps a well-formed free colour, otherwise substitutes a curated fallback id. */
+    private static String normalizeCustomId(String value, String fallbackId) {
+        if (isCustomColor(value) && value.length() == CUSTOM_PREFIX.length() + 6) {
+            String hex = value.substring(CUSTOM_PREFIX.length());
+            for (int i = 0; i < hex.length(); i++) {
+                char ch = hex.charAt(i);
+                boolean hexDigit = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+                if (!hexDigit) return fallbackId;
+            }
+            return value.toLowerCase(Locale.US);
+        }
+        return fallbackId;
+    }
+
+    private static double luminance(int color) {
+        double[] rgb = {((color >> 16) & 255) / 255.0, ((color >> 8) & 255) / 255.0, (color & 255) / 255.0};
+        for (int i = 0; i < 3; i++) rgb[i] = rgb[i] <= .04045 ? rgb[i] / 12.92 : Math.pow((rgb[i] + .055) / 1.055, 2.4);
+        return .2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2];
     }
 
     /** Returns true when the user chose an explicit background that overrides the default paper. */
@@ -255,8 +372,8 @@ public final class CardStyle {
             sb.append(" · ").append(progressLabel(progressStyle));
         }
         String bg;
-        if (BG_SOLID.equals(backgroundMode)) bg = "纯色 " + solidPreset().label;
-        else if (BG_GRADIENT.equals(backgroundMode)) bg = "渐变 " + gradientPreset().label;
+        if (BG_SOLID.equals(backgroundMode)) bg = isCustomColor(backgroundPreset) ? "自定义纯色" : "纯色 " + solidPreset().label;
+        else if (BG_GRADIENT.equals(backgroundMode)) bg = isCustomColor(backgroundPreset) || isCustomColor(gradientEndPreset) ? "自定义渐变" : "渐变 " + gradientPreset().label;
         else if (BG_IMAGE.equals(backgroundMode)) bg = "本地图片";
         else bg = "默认纸面";
         sb.append(" · ").append(bg);
@@ -274,6 +391,7 @@ public final class CardStyle {
             .put("progressStyle", progressStyle)
             .put("backgroundMode", backgroundMode)
             .put("backgroundPreset", backgroundPreset)
+            .put("gradientEndPreset", gradientEndPreset)
             .put("backgroundImage", backgroundImage)
             .put("imageCrop", imageCrop)
             .put("overlayAlpha", overlayAlpha)
@@ -291,6 +409,7 @@ public final class CardStyle {
             obj.optString("progressStyle", PROGRESS_LINE),
             obj.optString("backgroundMode", BG_DEFAULT),
             obj.optString("backgroundPreset", ""),
+            obj.optString("gradientEndPreset", ""),
             obj.optString("backgroundImage", ""),
             obj.optString("imageCrop", CROP_CENTER),
             obj.optInt("overlayAlpha", OVERLAY_DEFAULT),
@@ -312,51 +431,87 @@ public final class CardStyle {
     }
 
     public CardStyle withLayoutMode(String nextLayout) {
-        return new CardStyle(nextLayout, progressStyle, backgroundMode, backgroundPreset, backgroundImage, imageCrop, overlayAlpha, bottomMode, quoteText, quoteCredit, bottomPattern, bottomImage);
+        return copy(nextLayout, progressStyle, backgroundMode, backgroundPreset, gradientEndPreset, backgroundImage, imageCrop, overlayAlpha, bottomMode, quoteText, quoteCredit, bottomPattern, bottomImage);
     }
 
     public CardStyle withProgressStyle(String nextProgress) {
-        return new CardStyle(layoutMode, nextProgress, backgroundMode, backgroundPreset, backgroundImage, imageCrop, overlayAlpha, bottomMode, quoteText, quoteCredit, bottomPattern, bottomImage);
+        return copy(layoutMode, nextProgress, backgroundMode, backgroundPreset, gradientEndPreset, backgroundImage, imageCrop, overlayAlpha, bottomMode, quoteText, quoteCredit, bottomPattern, bottomImage);
     }
 
     public CardStyle withBackgroundDefault() {
-        return new CardStyle(layoutMode, progressStyle, BG_DEFAULT, "", "", imageCrop, overlayAlpha, bottomMode, quoteText, quoteCredit, bottomPattern, bottomImage);
+        return copy(layoutMode, progressStyle, BG_DEFAULT, "", "", "", imageCrop, overlayAlpha, bottomMode, quoteText, quoteCredit, bottomPattern, bottomImage);
     }
 
     public CardStyle withSolid(String presetId) {
-        return new CardStyle(layoutMode, progressStyle, BG_SOLID, presetId, "", imageCrop, overlayAlpha, bottomMode, quoteText, quoteCredit, bottomPattern, bottomImage);
+        return copy(layoutMode, progressStyle, BG_SOLID, presetId, "", "", imageCrop, overlayAlpha, bottomMode, quoteText, quoteCredit, bottomPattern, bottomImage);
+    }
+
+    /** Free solid colour; text ink is chosen from its luminance so any colour stays legible. */
+    public CardStyle withCustomSolid(int color) {
+        return withSolid(customColor(color));
     }
 
     public CardStyle withGradient(String presetId) {
-        return new CardStyle(layoutMode, progressStyle, BG_GRADIENT, presetId, "", imageCrop, overlayAlpha, bottomMode, quoteText, quoteCredit, bottomPattern, bottomImage);
+        return copy(layoutMode, progressStyle, BG_GRADIENT, presetId, "", "", imageCrop, overlayAlpha, bottomMode, quoteText, quoteCredit, bottomPattern, bottomImage);
+    }
+
+    /** Free two-colour gradient. */
+    public CardStyle withCustomGradient(int startColor, int endColor) {
+        return copy(layoutMode, progressStyle, BG_GRADIENT, customColor(startColor), customColor(endColor), "", imageCrop, overlayAlpha, bottomMode, quoteText, quoteCredit, bottomPattern, bottomImage);
+    }
+
+    /** Replaces only the gradient start; a curated end colour is frozen into the custom pair. */
+    public CardStyle withCustomGradientStart(int color) {
+        String end = isCustomColor(gradientEndPreset) ? gradientEndPreset : customColor(gradientEndColor());
+        return copy(layoutMode, progressStyle, BG_GRADIENT, customColor(color), end, "", imageCrop, overlayAlpha, bottomMode, quoteText, quoteCredit, bottomPattern, bottomImage);
+    }
+
+    /** Replaces only the gradient end; a curated start colour is frozen into the custom pair. */
+    public CardStyle withCustomGradientEnd(int color) {
+        String start = isCustomColor(backgroundPreset) ? backgroundPreset : customColor(solidColor());
+        return copy(layoutMode, progressStyle, BG_GRADIENT, start, customColor(color), "", imageCrop, overlayAlpha, bottomMode, quoteText, quoteCredit, bottomPattern, bottomImage);
     }
 
     public CardStyle withBackgroundImage(String fileName) {
-        return new CardStyle(layoutMode, progressStyle, BG_IMAGE, "", fileName, imageCrop, overlayAlpha, bottomMode, quoteText, quoteCredit, bottomPattern, bottomImage);
+        return copy(layoutMode, progressStyle, BG_IMAGE, "", "", fileName, imageCrop, overlayAlpha, bottomMode, quoteText, quoteCredit, bottomPattern, bottomImage);
     }
 
     public CardStyle withImageCrop(String crop) {
-        return new CardStyle(layoutMode, progressStyle, backgroundMode, backgroundPreset, backgroundImage, crop, overlayAlpha, bottomMode, quoteText, quoteCredit, bottomPattern, bottomImage);
+        return copy(layoutMode, progressStyle, backgroundMode, backgroundPreset, gradientEndPreset, backgroundImage, crop, overlayAlpha, bottomMode, quoteText, quoteCredit, bottomPattern, bottomImage);
     }
 
     public CardStyle withOverlayAlpha(int alpha) {
-        return new CardStyle(layoutMode, progressStyle, backgroundMode, backgroundPreset, backgroundImage, imageCrop, alpha, bottomMode, quoteText, quoteCredit, bottomPattern, bottomImage);
+        return copy(layoutMode, progressStyle, backgroundMode, backgroundPreset, gradientEndPreset, backgroundImage, imageCrop, alpha, bottomMode, quoteText, quoteCredit, bottomPattern, bottomImage);
     }
 
     public CardStyle withBottomNone() {
-        return new CardStyle(layoutMode, progressStyle, backgroundMode, backgroundPreset, backgroundImage, imageCrop, overlayAlpha, BOTTOM_NONE, quoteText, quoteCredit, bottomPattern, "");
+        return copy(layoutMode, progressStyle, backgroundMode, backgroundPreset, gradientEndPreset, backgroundImage, imageCrop, overlayAlpha, BOTTOM_NONE, quoteText, quoteCredit, bottomPattern, "");
     }
 
     public CardStyle withBottomQuote(String quote, String credit) {
-        return new CardStyle(layoutMode, progressStyle, backgroundMode, backgroundPreset, backgroundImage, imageCrop, overlayAlpha, BOTTOM_QUOTE, quote, credit, bottomPattern, "");
+        return copy(layoutMode, progressStyle, backgroundMode, backgroundPreset, gradientEndPreset, backgroundImage, imageCrop, overlayAlpha, BOTTOM_QUOTE, quote, credit, bottomPattern, "");
     }
 
     public CardStyle withBottomPattern(String patternId) {
-        return new CardStyle(layoutMode, progressStyle, backgroundMode, backgroundPreset, backgroundImage, imageCrop, overlayAlpha, BOTTOM_PATTERN, quoteText, quoteCredit, patternId, "");
+        return copy(layoutMode, progressStyle, backgroundMode, backgroundPreset, gradientEndPreset, backgroundImage, imageCrop, overlayAlpha, BOTTOM_PATTERN, quoteText, quoteCredit, patternId, "");
     }
 
     public CardStyle withBottomImage(String fileName) {
-        return new CardStyle(layoutMode, progressStyle, backgroundMode, backgroundPreset, backgroundImage, imageCrop, overlayAlpha, BOTTOM_IMAGE, quoteText, quoteCredit, bottomPattern, fileName);
+        return copy(layoutMode, progressStyle, backgroundMode, backgroundPreset, gradientEndPreset, backgroundImage, imageCrop, overlayAlpha, BOTTOM_IMAGE, quoteText, quoteCredit, bottomPattern, fileName);
+    }
+
+    /**
+     * Single funnel for every {@code withXxx}: all 14 fields are passed explicitly so a new field
+     * cannot silently be dropped by one of the shorter constructors.
+     */
+    private static CardStyle copy(
+        String layoutMode, String progressStyle,
+        String backgroundMode, String backgroundPreset, String gradientEndPreset, String backgroundImage,
+        String imageCrop, int overlayAlpha,
+        String bottomMode, String quoteText, String quoteCredit, String bottomPattern, String bottomImage
+    ) {
+        return new CardStyle(layoutMode, progressStyle, backgroundMode, backgroundPreset, gradientEndPreset,
+            backgroundImage, imageCrop, overlayAlpha, bottomMode, quoteText, quoteCredit, bottomPattern, bottomImage);
     }
 
     public static String normalizeLayoutMode(String mode) {
@@ -442,6 +597,7 @@ public final class CardStyle {
             && progressStyle.equals(other.progressStyle)
             && backgroundMode.equals(other.backgroundMode)
             && backgroundPreset.equals(other.backgroundPreset)
+            && gradientEndPreset.equals(other.gradientEndPreset)
             && backgroundImage.equals(other.backgroundImage)
             && imageCrop.equals(other.imageCrop)
             && bottomMode.equals(other.bottomMode)
@@ -456,6 +612,7 @@ public final class CardStyle {
         h = 31 * h + progressStyle.hashCode();
         h = 31 * h + backgroundMode.hashCode();
         h = 31 * h + backgroundPreset.hashCode();
+        h = 31 * h + gradientEndPreset.hashCode();
         h = 31 * h + backgroundImage.hashCode();
         h = 31 * h + imageCrop.hashCode();
         h = 31 * h + overlayAlpha;

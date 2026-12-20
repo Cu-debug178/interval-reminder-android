@@ -4,13 +4,27 @@ import org.json.JSONObject;
 
 /**
  * Pure-Java global visual style and light/dark strategy model.
- * Separates visual style (paper_ink / soft_eye / slate_mist) from night-mode policy
- * (system / light / dark), providing WCAG 2.2 AA verified palettes across all 6 combinations.
+ * Separates visual style (six curated palettes) from night-mode policy (system / light / dark),
+ * an optional accent override, and the navigation glass mode, so each choice stays orthogonal.
  */
 public final class AppTheme {
     public static final String STYLE_PAPER_INK = "paper_ink";
     public static final String STYLE_SOFT_EYE = "soft_eye";
     public static final String STYLE_SLATE_MIST = "slate_mist";
+    public static final String STYLE_ROSE_QUARTZ = "rose_quartz";
+    public static final String STYLE_OCEAN_BLUE = "ocean_blue";
+    public static final String STYLE_GRAPHITE = "graphite";
+
+    public static final String ACCENT_THEME = "theme";
+    public static final String ACCENT_PINE = "pine";
+    public static final String ACCENT_BLUE = "blue";
+    public static final String ACCENT_INDIGO = "indigo";
+    public static final String ACCENT_ROSE = "rose";
+    public static final String ACCENT_COPPER = "copper";
+
+    public static final String GLASS_ADAPTIVE = "adaptive";
+    public static final String GLASS_FROSTED = "frosted";
+    public static final String GLASS_SOLID = "solid";
 
     public static final String NIGHT_SYSTEM = "system";
     public static final String NIGHT_LIGHT = "light";
@@ -83,11 +97,35 @@ public final class AppTheme {
 
     public static final StyleOption[] STYLES = {
         new StyleOption(STYLE_PAPER_INK, "纸墨清爽", "暖白宣纸与松墨绿，默认阅读风格",
-            0xFFF6F5F1, 0xFF1F5A4C, 0xFF121614, 0xFF2D7A67),
+            0xFFF6F5F1, 0xFF1F5A4C, 0xFF121614, 0xFF74B8A4),
         new StyleOption(STYLE_SOFT_EYE, "柔和护眼", "温润淡苔纸面，降低长时间复习眩光",
-            0xFFF2EFE6, 0xFF355C45, 0xFF151813, 0xFF417D5B),
+            0xFFF2EFE6, 0xFF355C45, 0xFF151813, 0xFF7CB494),
         new StyleOption(STYLE_SLATE_MIST, "静谧青灰", "清透雾灰纸面与黛青强调色",
-            0xFFF1F4F6, 0xFF285A70, 0xFF12161A, 0xFF347490)
+            0xFFF1F4F6, 0xFF285A70, 0xFF12161A, 0xFF73B2CE),
+        new StyleOption(STYLE_ROSE_QUARTZ, "蔷薇暖纸", "微暖粉纸与陶玫色，柔和但不甜腻",
+            0xFFF8F3F2, 0xFF965064, 0xFF1C1417, 0xFFE0A4B4),
+        new StyleOption(STYLE_OCEAN_BLUE, "海蓝阅读", "清爽雾蓝纸面，适合安静的长时间阅读",
+            0xFFF1F5F8, 0xFF2C6285, 0xFF11181F, 0xFF89BDE0),
+        new StyleOption(STYLE_GRAPHITE, "石墨极简", "中性灰阶与克制的蓝灰强调",
+            0xFFF4F4F3, 0xFF455560, 0xFF141718, 0xFFADC3D1)
+    };
+
+    public static final class AccentOption {
+        public final String id, label;
+        /** Light-mode fill; {@code darkColor} is the same hue lifted until white text reaches 4.5:1. */
+        public final int color, darkColor;
+        AccentOption(String id, String label, int color, int darkColor) {
+            this.id = id; this.label = label; this.color = color; this.darkColor = darkColor;
+        }
+    }
+
+    public static final AccentOption[] ACCENTS = {
+        new AccentOption(ACCENT_THEME, "跟随风格", 0, 0),
+        new AccentOption(ACCENT_PINE, "松绿", 0xFF1F5A4C, 0xFF2C7E6B),
+        new AccentOption(ACCENT_BLUE, "晴空蓝", 0xFF226596, 0xFF2876AF),
+        new AccentOption(ACCENT_INDIGO, "靛青", 0xFF5355A5, 0xFF6466C7),
+        new AccentOption(ACCENT_ROSE, "陶玫", 0xFF965064, 0xFFA7596F),
+        new AccentOption(ACCENT_COPPER, "赤陶", 0xFF915334, 0xFFA55F3B)
     };
 
     public static final class Palette {
@@ -130,26 +168,43 @@ public final class AppTheme {
 
     public final String style;
     public final String nightMode;
+    public final String accent;
+    public final String glassMode;
 
     public AppTheme(String style, String nightMode) {
+        this(style, nightMode, ACCENT_THEME, GLASS_ADAPTIVE);
+    }
+
+    public AppTheme(String style, String nightMode, String accent, String glassMode) {
         this.style = normalizeStyle(style);
         this.nightMode = normalizeNightMode(nightMode);
+        this.accent = normalizeAccent(accent);
+        this.glassMode = normalizeGlassMode(glassMode);
     }
 
     public static AppTheme defaults() {
-        return new AppTheme(STYLE_PAPER_INK, NIGHT_SYSTEM);
+        return new AppTheme(STYLE_PAPER_INK, NIGHT_SYSTEM, ACCENT_THEME, GLASS_ADAPTIVE);
     }
 
     public boolean isDefault() {
-        return STYLE_PAPER_INK.equals(style) && NIGHT_SYSTEM.equals(nightMode);
+        return STYLE_PAPER_INK.equals(style) && NIGHT_SYSTEM.equals(nightMode)
+            && ACCENT_THEME.equals(accent) && GLASS_ADAPTIVE.equals(glassMode);
     }
 
     public AppTheme withStyle(String nextStyle) {
-        return new AppTheme(nextStyle, nightMode);
+        return new AppTheme(nextStyle, nightMode, accent, glassMode);
     }
 
     public AppTheme withNightMode(String nextNightMode) {
-        return new AppTheme(style, nextNightMode);
+        return new AppTheme(style, nextNightMode, accent, glassMode);
+    }
+
+    public AppTheme withAccent(String nextAccent) {
+        return new AppTheme(style, nightMode, nextAccent, glassMode);
+    }
+
+    public AppTheme withGlassMode(String nextGlassMode) {
+        return new AppTheme(style, nightMode, accent, nextGlassMode);
     }
 
     public boolean resolveDark(boolean systemNight) {
@@ -159,11 +214,53 @@ public final class AppTheme {
     }
 
     public Palette palette(boolean systemNight) {
-        return paletteFor(style, resolveDark(systemNight));
+        return withAccent(paletteFor(style, resolveDark(systemNight)), accent, resolveDark(systemNight));
     }
 
     public static Palette paletteFor(String styleId, boolean dark) {
         String s = normalizeStyle(styleId);
+        if (STYLE_ROSE_QUARTZ.equals(s)) {
+            return dark ? new Palette(true,
+                0xFF1C1417, 0xFF282025, 0xFF372B30, 0xFF493A41,
+                0xFFF5ECEF, 0xFFD1BFC7, 0xFFA894A0,
+                0xFFC4889A, 0xFFA77185, 0xFF432D37, 0xFFE0A4B4, 0xFF24151B,
+                0xFFE7A394, 0xFF442A28, 0xFFE0BD7D, 0xFF3F3325, 0x99130D10,
+                0x20F5ECEF, 0x38FFFFFF, 0x30E0A4B4)
+                : new Palette(false,
+                0xFFF8F3F2, 0xFFFFFCFB, 0xFFEFE4E3, 0xFFE3D4D5,
+                0xFF312527, 0xFF66565B, 0xFF78676C,
+                0xFF965064, 0xFF7A3E50, 0xFFF3E2E8, 0xFFC08D9F, 0xFFFFFFFF,
+                0xFF9E4B37, 0xFFF5E3DE, 0xFF855E1B, 0xFFF6ECD5, 0x66312527,
+                0x16312527, 0x38FFFFFF, 0x24965064);
+        }
+        if (STYLE_OCEAN_BLUE.equals(s)) {
+            return dark ? new Palette(true,
+                0xFF11181F, 0xFF1A232D, 0xFF25323D, 0xFF34434F,
+                0xFFEAF1F6, 0xFFB9C7D4, 0xFF90A2B1,
+                0xFF77A7CA, 0xFF5F8EAD, 0xFF263B4B, 0xFF89BDE0, 0xFF101D27,
+                0xFFE0A091, 0xFF422A28, 0xFFDFBD7F, 0xFF3C3225, 0x990A1016,
+                0x20EAF1F6, 0x38FFFFFF, 0x3089BDE0)
+                : new Palette(false,
+                0xFFF1F5F8, 0xFFFBFDFE, 0xFFE3EBF1, 0xFFD4DFE7,
+                0xFF1B2933, 0xFF4F616E, 0xFF61727E,
+                0xFF2C6285, 0xFF204E6C, 0xFFE0EDF5, 0xFF89ADC4, 0xFFFFFFFF,
+                0xFF9E4B37, 0xFFF5E3DE, 0xFF855E1B, 0xFFF6ECD5, 0x661B2933,
+                0x161B2933, 0x38FFFFFF, 0x242C6285);
+        }
+        if (STYLE_GRAPHITE.equals(s)) {
+            return dark ? new Palette(true,
+                0xFF141718, 0xFF1E2325, 0xFF2A3033, 0xFF3A4347,
+                0xFFF0F2F2, 0xFFC0C9CC, 0xFF96A3A8,
+                0xFF91A9B7, 0xFF77919F, 0xFF303F48, 0xFFADC3D1, 0xFF152026,
+                0xFFE0A091, 0xFF422A28, 0xFFDFBD7F, 0xFF3C3225, 0x990C1012,
+                0x20F0F2F2, 0x38FFFFFF, 0x30ADC3D1)
+                : new Palette(false,
+                0xFFF4F4F3, 0xFFFCFCFB, 0xFFE8E9E7, 0xFFD8DBD9,
+                0xFF24292B, 0xFF586165, 0xFF687175,
+                0xFF455560, 0xFF35434C, 0xFFE3E9ED, 0xFF91A6B1, 0xFFFFFFFF,
+                0xFF9E4B37, 0xFFF5E3DE, 0xFF855E1B, 0xFFF6ECD5, 0x6624292B,
+                0x1624292B, 0x38FFFFFF, 0x24455560);
+        }
         if (STYLE_SOFT_EYE.equals(s)) {
             if (dark) {
                 return new Palette(true,
@@ -211,6 +308,48 @@ public final class AppTheme {
             0xFF1F5A4C, 0xFF184A3E, 0xFFE4EEE9, 0xFF6E9C8F, 0xFFFFFFFF,
             0xFFA6442E, 0xFFF6E8E3, 0xFF8A5F17, 0xFFF7EEDB, 0x66141A18,
             0x161B2220, 0x38FFFFFF, 0x241F5A4C);
+    }
+
+    public static Palette withAccent(Palette base, String accentId, boolean dark) {
+        String id = normalizeAccent(accentId);
+        if (ACCENT_THEME.equals(id)) return base;
+        AccentOption a = findAccent(id);
+        int color = dark ? a.darkColor : a.color;
+        int pressed = mix(color, 0xFF000000, .16f);
+        // Soft/tint ratios mirror the curated palettes so an accent override looks native, not bolted on.
+        int soft = dark ? mix(color, base.bg, .72f) : mix(color, 0xFFFFFFFF, .88f);
+        int tint = dark ? mix(color, 0xFFFFFFFF, .42f) : mix(color, base.bg, .40f);
+        int text = dark ? tint : color;
+        if (dark && contrast(text, soft) < 4.5) text = 0xFFF5F5F5;
+        return new Palette(base.dark, base.bg, base.surface, base.sunk, base.hairline,
+            base.ink, base.ink2, base.ink3, color, pressed, soft, tint,
+            0xFFFFFFFF, base.danger, base.dangerSoft,
+            base.warn, base.warnSoft, base.scrim, base.rippleLight,
+            base.rippleDark, dark ? 0x30FFFFFF : (color & 0x00FFFFFF) | 0x24000000);
+    }
+
+    private static int mix(int a, int b, float amount) {
+        int r = Math.round(((a >> 16) & 255) * (1f - amount) + ((b >> 16) & 255) * amount);
+        int g = Math.round(((a >> 8) & 255) * (1f - amount) + ((b >> 8) & 255) * amount);
+        int bl = Math.round((a & 255) * (1f - amount) + (b & 255) * amount);
+        return 0xFF000000 | (r << 16) | (g << 8) | bl;
+    }
+
+    private static double luminance(int c) {
+        double[] channels = {((c >> 16) & 255) / 255.0, ((c >> 8) & 255) / 255.0, (c & 255) / 255.0};
+        for (int i = 0; i < 3; i++) channels[i] = channels[i] <= .04045 ? channels[i] / 12.92 : Math.pow((channels[i] + .055) / 1.055, 2.4);
+        return .2126 * channels[0] + .7152 * channels[1] + .0722 * channels[2];
+    }
+
+    static double contrast(int a, int b) {
+        double l1 = luminance(a), l2 = luminance(b);
+        return (Math.max(l1, l2) + .05) / (Math.min(l1, l2) + .05);
+    }
+
+    public static AccentOption findAccent(String id) {
+        String norm = normalizeAccent(id);
+        for (AccentOption option : ACCENTS) if (option.id.equals(norm)) return option;
+        return ACCENTS[0];
     }
 
     public static StyleOption findStyle(String id) {
@@ -263,20 +402,26 @@ public final class AppTheme {
     }
 
     public String summary() {
-        return findStyle(style).label + " · " + nightLabel(nightMode);
+        String result = findStyle(style).label + " · " + nightLabel(nightMode);
+        if (!ACCENT_THEME.equals(accent)) result += " · " + findAccent(accent).label;
+        return result;
     }
 
     public JSONObject toJson() throws Exception {
         return new JSONObject()
             .put("style", style)
-            .put("nightMode", nightMode);
+            .put("nightMode", nightMode)
+            .put("accent", accent)
+            .put("glassMode", glassMode);
     }
 
     public static AppTheme fromJson(JSONObject obj) {
         if (obj == null) return defaults();
         return new AppTheme(
             obj.optString("style", STYLE_PAPER_INK),
-            obj.optString("nightMode", NIGHT_SYSTEM)
+            obj.optString("nightMode", NIGHT_SYSTEM),
+            obj.optString("accent", ACCENT_THEME),
+            obj.optString("glassMode", GLASS_ADAPTIVE)
         );
     }
 
@@ -290,7 +435,7 @@ public final class AppTheme {
     }
 
     public static String normalizeStyle(String value) {
-        if (STYLE_SOFT_EYE.equals(value) || STYLE_SLATE_MIST.equals(value)) return value;
+        for (StyleOption option : STYLES) if (option.id.equals(value)) return value;
         return STYLE_PAPER_INK;
     }
 
@@ -299,14 +444,38 @@ public final class AppTheme {
         return NIGHT_SYSTEM;
     }
 
+    public static String normalizeAccent(String value) {
+        for (AccentOption option : ACCENTS) if (option.id.equals(value)) return value;
+        return ACCENT_THEME;
+    }
+
+    public static String normalizeGlassMode(String value) {
+        if (GLASS_FROSTED.equals(value) || GLASS_SOLID.equals(value)) return value;
+        return GLASS_ADAPTIVE;
+    }
+
+    public static String glassLabel(String mode) {
+        String norm = normalizeGlassMode(mode);
+        if (GLASS_FROSTED.equals(norm)) return "磨砂玻璃";
+        if (GLASS_SOLID.equals(norm)) return "不透明";
+        return "自适应";
+    }
+
+    public static String accentLabel(String id) {
+        return findAccent(id).label;
+    }
+
     @Override public boolean equals(Object o) {
         if (this == o) return true;
         if (!(o instanceof AppTheme)) return false;
         AppTheme other = (AppTheme) o;
-        return style.equals(other.style) && nightMode.equals(other.nightMode);
+        return style.equals(other.style) && nightMode.equals(other.nightMode)
+            && accent.equals(other.accent) && glassMode.equals(other.glassMode);
     }
 
     @Override public int hashCode() {
-        return 31 * style.hashCode() + nightMode.hashCode();
+        int h = 31 * style.hashCode() + nightMode.hashCode();
+        h = 31 * h + accent.hashCode();
+        return 31 * h + glassMode.hashCode();
     }
 }
