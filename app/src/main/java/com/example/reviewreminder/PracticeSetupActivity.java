@@ -2,8 +2,10 @@ package com.example.reviewreminder;
 
 import android.content.Intent;
 import android.os.Bundle;
+import android.view.View;
 import android.widget.Button;
 import android.widget.CheckBox;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -20,10 +22,23 @@ import java.util.UUID;
  * 混合训练 — Multi-plan word selection with scope filtering, shuffle option, and Paper & Ink UI.
  */
 public final class PracticeSetupActivity extends ScreenActivity {
+    /** Training forms offered here; the page keeps exactly one primary action, so the form is a choice, not four buttons. */
+    private static final String[] MODES={"review","spelling","wrong","translation"};
+    private static final String[] MODE_LABELS={"卡片复习","全量拼写","错词强化","AI 翻译训练"};
+    private static final int[] MODE_ICONS={R.drawable.ic_book_open,R.drawable.ic_spell_check,R.drawable.ic_target,R.drawable.ic_sparkles};
+    private static final String[] MODE_HINTS={
+        "看词卡回忆释义，记得 / 忘记分别计入熟练度与错题本",
+        "看释义拼出单词，提示、揭晓与跳过不计为独立答对",
+        "只练错题本里尚未连续答对两次的单词",
+        "在语境里练习中英文转换，需要开启 AI"
+    };
+
     private WordUi ui;
     private int scopeIndex;
+    private int modeIndex;
     private Switch random;
     private TextView count;
+    private Button startButton;
     private final LinkedHashMap<Long,CheckBox> checks=new LinkedHashMap<>();
     private boolean translationOnly;
 
@@ -31,13 +46,18 @@ public final class PracticeSetupActivity extends ScreenActivity {
         super.onCreate(state);
         ui=new WordUi(this);
         translationOnly=getIntent().getBooleanExtra("translationOnly",false);
-        if(state!=null)scopeIndex=state.getInt("scopeIndex",0);
+        if(translationOnly)modeIndex=3;
+        if(state!=null){
+            scopeIndex=state.getInt("scopeIndex",0);
+            if(!translationOnly)modeIndex=Math.max(0,Math.min(MODES.length-1,state.getInt("modeIndex",0)));
+        }
         show();
     }
 
     @Override protected void onSaveInstanceState(Bundle out){
         super.onSaveInstanceState(out);
         out.putInt("scopeIndex",scopeIndex);
+        out.putInt("modeIndex",modeIndex);
     }
 
     private void show(){
@@ -74,6 +94,8 @@ public final class PracticeSetupActivity extends ScreenActivity {
             CheckBox check=ui.check(label,false);
             Theme.tnum(check);
             check.setPadding(ui.dp(Theme.ROW_PAD),ui.dp(Theme.SPACE_8),ui.dp(Theme.ROW_PAD),ui.dp(Theme.SPACE_8));
+            // setOnCheckedChangeListener replaces ui.check's own tick listener, so the haptic tick
+            // has to be repeated here or selecting a word group would go silent.
             check.setOnCheckedChangeListener((b,checked)->{Feedback.tick(b);updateCount();});
             checks.put(task.optLong("id"),check);
             group.addView(check,WordUi.lp());
@@ -86,32 +108,99 @@ public final class PracticeSetupActivity extends ScreenActivity {
             updateCount();
         });
         ui.body.addView(scope,WordUi.lp());
+        ui.note(ui.body,"仅错词与仅未掌握按错题本判断；「错词强化」固定只练尚未连续答对两次的错词，不受这里影响。");
 
         ui.gap(ui.body,Theme.SPACE_12);
         LinearLayout opts=ui.group();
         random=ui.switchRow(opts,"随机打乱顺序","只改变出题顺序，不影响必练范围与完成条件",false);
         ui.body.addView(opts,WordUi.lp());
 
+        if(!translationOnly){
+            ui.section(ui.body,"训练形式",null);
+            LinearLayout modes=ui.group();
+            for(int i=0;i<MODES.length;i++){
+                final int index=i;
+                LinearLayout row=ui.item(modes,MODE_ICONS[i],MODE_LABELS[i],MODE_HINTS[i],null,false,v->{
+                    modeIndex=index;
+                    updateCount();
+                });
+                row.setMinimumHeight(dp(64));
+                row.setContentDescription(modeDescription(i, i == modeIndex));
+                // Trailing check is the non-colour half of the selected state; it is created once per
+                // row and only toggled, so choosing a form never rebuilds the list.
+                ImageView mark=ui.icon(R.drawable.ic_check,Theme.ACCENT_TEXT);
+                mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                LinearLayout.LayoutParams markLp=new LinearLayout.LayoutParams(dp(Theme.ICON_SMALL),dp(Theme.ICON_SMALL));
+                markLp.leftMargin=dp(Theme.SPACE_12);
+                row.addView(mark,markLp);
+                modeMarks[i]=mark;
+                modeRows[i]=row;
+            }
+            ui.body.addView(modes,WordUi.lp());
+        }
+
         count=Theme.tnum(ui.type("已合并 0 个单词",Theme.T_LABEL));
         count.setTextColor(Theme.ACCENT_TEXT);
         count.setPadding(ui.dp(Theme.SPACE_4),ui.dp(Theme.SPACE_16),0,ui.dp(Theme.SPACE_8));
         ui.body.addView(count,WordUi.lp());
 
-        if(translationOnly){
-            Notice.setBottomOffset(this,84);
-            ui.pin(ui.primaryButton("开始 AI 翻译训练",v->launch("translation")));
-        }else{
-            ui.body.addView(ui.primaryButton("卡片复习",v->launch("review")),ui.lpMargin(Theme.SPACE_8,0));
-            LinearLayout pair=ui.row();
-            Button spell=ui.secondaryButton("全量拼写",v->launch("spelling"));
-            LinearLayout.LayoutParams lp1=new LinearLayout.LayoutParams(0,-2,1);
-            lp1.rightMargin=ui.dp(Theme.SPACE_8);
-            pair.addView(spell,lp1);
-            pair.addView(ui.secondaryButton("错词强化",v->launch("wrong")),new LinearLayout.LayoutParams(0,-2,1));
-            ui.body.addView(pair,ui.lpMargin(Theme.SPACE_8,0));
-            ui.body.addView(ui.tonalButton("AI 翻译训练",R.drawable.ic_sparkles,v->launch("translation")),ui.lpMargin(Theme.SPACE_8,0));
-        }
+        startButton=ui.primaryButton("",v->launch(MODES[modeIndex]));
+        ui.pin(startButton);
         updateCount();
+    }
+
+    private final LinearLayout[] modeRows=new LinearLayout[MODES.length];
+    private final ImageView[] modeMarks=new ImageView[MODES.length];
+
+    private int dp(float n){return Theme.dp(this,n);}
+
+    /**
+     * One announcement per row: a row carrying a contentDescription is a single accessibility node,
+     * so screen readers stop at it and never reach the visible hint below the title. Name, rule and
+     * selected state therefore all go into the description.
+     */
+    private String modeDescription(int index,boolean on){
+        return MODE_LABELS[index]+"，"+MODE_HINTS[index]+(on?"，已选中":"");
+    }
+
+    /**
+     * Keeps the pinned action and the count in step with the current selection: the label names the
+     * chosen form and its word count, so there is one obvious thing to do and no second guess about
+     * which mode it will start. Selected form is marked by accent text plus a check, not colour alone.
+     */
+    private void updateCount(){
+        if(count==null)return;
+        String mode=MODES[modeIndex];
+        int words=0;
+        try{words=build(mode).length();}
+        catch(Exception e){
+            count.setText("无法计算选词数量");
+            WordUi.enable(startButton,false);
+            return;
+        }
+        count.setText(String.format(Locale.CHINA,"%s · 已合并 %d 个去重单词",MODE_LABELS[modeIndex],words));
+        startButton.setText(String.format(Locale.CHINA,words==0?"没有可练的单词":"开始%s（%d 词）",MODE_LABELS[modeIndex],words));
+        WordUi.enable(startButton,words>0);
+        for(int i=0;i<modeRows.length;i++){
+            LinearLayout row=modeRows[i];
+            if(row==null)continue;
+            boolean on=i==modeIndex;
+            row.setSelected(on);
+            row.setContentDescription(modeDescription(i,on));
+            if(modeMarks[i]!=null)modeMarks[i].setVisibility(on?View.VISIBLE:View.INVISIBLE);
+            // ui.item lays the row out as [icon][copy][check]; find the copy by type instead of
+            // position so a future trailing view cannot shift the title out of reach.
+            for(int c=0;c<row.getChildCount();c++){
+                View child=row.getChildAt(c);
+                if(!(child instanceof LinearLayout)||((LinearLayout)child).getChildCount()==0)continue;
+                View title=((LinearLayout)child).getChildAt(0);
+                if(title instanceof TextView){
+                    ((TextView)title).setTextColor(on?Theme.ACCENT_TEXT:Theme.INK);
+                    ((TextView)title).setTypeface(on?Theme.MEDIUM:Theme.REGULAR);
+                }
+                break;
+            }
+        }
     }
 
     private JSONArray build(String mode)throws Exception{
@@ -155,11 +244,5 @@ public final class PracticeSetupActivity extends ScreenActivity {
             intent.putExtra("selectionId",selection).putExtra("practice",true);
             Motion.open(this,intent);
         }catch(Exception e){ui.error(e.getMessage());}
-    }
-
-    private void updateCount(){
-        if(count==null)return;
-        try{count.setText(String.format(Locale.CHINA,"已合并 %d 个去重单词",build("review").length()));}
-        catch(Exception e){count.setText("无法计算选词数量");}
     }
 }

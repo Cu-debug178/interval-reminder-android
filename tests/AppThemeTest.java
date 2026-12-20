@@ -50,8 +50,8 @@ public final class AppThemeTest {
         check(AppTheme.fromJsonString("{bad").isDefault(), "corrupt AppTheme JSON recovers to defaults");
         check(AppTheme.fromJsonString("").isDefault(), "empty AppTheme JSON recovers to defaults");
 
-        // 3. All 6 curated palettes meet WCAG 2.2 AA contrast thresholds
-        check(AppTheme.STYLES.length == 3, "exposes 3 curated visual styles");
+        // 3. All curated palettes (6 styles × light/dark) meet WCAG 2.2 AA contrast thresholds
+        check(AppTheme.STYLES.length == 6, "exposes 6 curated visual styles");
         for (AppTheme.StyleOption opt : AppTheme.STYLES) {
             for (boolean dark : new boolean[]{false, true}) {
                 AppTheme.Palette p = AppTheme.paletteFor(opt.id, dark);
@@ -69,6 +69,42 @@ public final class AppThemeTest {
                 check(contrast(accentText, p.primarySoft) >= 4.5, tag + " ACCENT_TEXT/PRIMARY_SOFT >= 4.5");
             }
         }
+
+        // 3b. Accent overrides stay legible on every curated surface, in both light and dark
+        check(AppTheme.ACCENTS.length == 6, "exposes theme-follow plus 5 accent overrides");
+        for (AppTheme.AccentOption accent : AppTheme.ACCENTS) {
+            if (AppTheme.ACCENT_THEME.equals(accent.id)) continue;
+            for (AppTheme.StyleOption opt : AppTheme.STYLES) {
+                for (boolean dark : new boolean[]{false, true}) {
+                    AppTheme.Palette p = AppTheme.withAccent(AppTheme.paletteFor(opt.id, dark), accent.id, dark);
+                    String tag = accent.id + "@" + opt.id + "/" + (dark ? "dark" : "light");
+                    check(contrast(p.onPrimary, p.primary) >= 4.5, tag + " ON_PRIMARY/PRIMARY >= 4.5");
+                    check(contrast(p.primary, p.surface) >= 3.0, tag + " PRIMARY/SURFACE >= 3.0");
+                    check(contrast(p.primary, p.bg) >= 3.0, tag + " PRIMARY/BG >= 3.0");
+                    // Pressed is a slight darkening, not a second colour: readable as the same accent, yet distinguishable.
+                    check(contrast(p.primaryPressed, p.primary) > 1.15 && contrast(p.primaryPressed, p.primary) < 1.6,
+                        tag + " pressed state is a slight, visible darkening of primary");
+                    int accentText = dark ? p.primaryTint : p.primary;
+                    check(contrast(accentText, p.primarySoft) >= 4.5, tag + " ACCENT_TEXT/PRIMARY_SOFT >= 4.5");
+                }
+            }
+        }
+
+        // 3c. Accent / glass mode are orthogonal to style, survive JSON, and reject unknown values
+        AppTheme accented = def.withAccent(AppTheme.ACCENT_INDIGO).withGlassMode(AppTheme.GLASS_SOLID);
+        check(AppTheme.ACCENT_INDIGO.equals(accented.accent) && AppTheme.GLASS_SOLID.equals(accented.glassMode), "accent and glass mode stored");
+        check(!accented.isDefault(), "accent override makes the theme non-default");
+        check(accented.equals(AppTheme.fromJsonString(accented.toJson().toString())), "accent + glass mode round-trip");
+        check(!accented.equals(def.withAccent(AppTheme.ACCENT_INDIGO)), "glass mode participates in equality");
+        AppTheme garbage = new AppTheme(AppTheme.STYLE_GRAPHITE, AppTheme.NIGHT_DARK, "neon", "mirror");
+        check(AppTheme.ACCENT_THEME.equals(garbage.accent) && AppTheme.GLASS_ADAPTIVE.equals(garbage.glassMode), "unknown accent/glass fall back");
+        check(AppTheme.STYLE_GRAPHITE.equals(garbage.style) && AppTheme.NIGHT_DARK.equals(garbage.nightMode), "unknown accent does not disturb style/nightMode");
+        AppTheme follow = new AppTheme(AppTheme.STYLE_OCEAN_BLUE, AppTheme.NIGHT_LIGHT);
+        check(AppTheme.ACCENT_THEME.equals(follow.accent) && AppTheme.GLASS_ADAPTIVE.equals(follow.glassMode), "two-arg constructor keeps defaults for new fields");
+        check(follow.palette(false).primary == AppTheme.paletteFor(AppTheme.STYLE_OCEAN_BLUE, false).primary, "theme-follow accent returns the base palette untouched");
+        check("石墨极简 · 始终深色".equals(garbage.summary()), "summary names style and night mode");
+        check("石墨极简 · 始终深色 · 靛青".equals(garbage.withAccent(AppTheme.ACCENT_INDIGO).summary()), "summary appends accent label when overridden");
+        check("不透明".equals(AppTheme.glassLabel(AppTheme.GLASS_SOLID)) && "自适应".equals(AppTheme.glassLabel("nonsense")), "glass labels with fallback");
 
         // 4. Explicit priority between global theme and custom CardStyle
         CardStyle defaultCard = CardStyle.defaults();
