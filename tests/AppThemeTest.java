@@ -30,8 +30,10 @@ public final class AppThemeTest {
         AppTheme def = AppTheme.defaults();
         check(def.isDefault(), "defaults() is default");
         check(AppTheme.STYLE_PAPER_INK.equals(def.style), "default style is paper_ink");
-        check(AppTheme.NIGHT_SYSTEM.equals(def.nightMode), "default nightMode is system");
-        check(!def.resolveDark(false) && def.resolveDark(true), "system mode follows system night flag");
+        check(AppTheme.NIGHT_LIGHT.equals(def.nightMode), "default nightMode is light");
+        check(AppTheme.GLASS_FROSTED.equals(def.glassMode), "default glass is frosted");
+        check(!def.resolveDark(true), "default stays light under system night");
+        check(!def.withNightMode(AppTheme.NIGHT_SYSTEM).resolveDark(false) && def.withNightMode(AppTheme.NIGHT_SYSTEM).resolveDark(true), "system mode follows system night flag");
 
         AppTheme lightForced = def.withNightMode(AppTheme.NIGHT_LIGHT);
         check(!lightForced.resolveDark(true) && !lightForced.resolveDark(false), "light mode stays light regardless of system");
@@ -43,15 +45,18 @@ public final class AppThemeTest {
         check(invalid.isDefault(), "invalid style and nightMode fall back to defaults");
 
         // 2. JSON round-trip & corrupt recovery
-        AppTheme eyeDark = def.withStyle(AppTheme.STYLE_SOFT_EYE).withNightMode(AppTheme.NIGHT_DARK);
+        AppTheme eyeDark = def.withStyle(AppTheme.STYLE_ROSE_QUARTZ).withNightMode(AppTheme.NIGHT_DARK);
         String json = eyeDark.toJson().toString();
         AppTheme restored = AppTheme.fromJsonString(json);
         check(eyeDark.equals(restored), "AppTheme JSON round-trip preserves style and nightMode");
         check(AppTheme.fromJsonString("{bad").isDefault(), "corrupt AppTheme JSON recovers to defaults");
         check(AppTheme.fromJsonString("").isDefault(), "empty AppTheme JSON recovers to defaults");
+        check(AppTheme.fromJsonString("{\"style\":\"paper_ink\",\"nightMode\":\"system\",\"accent\":\"theme\",\"glassMode\":\"adaptive\"}").isDefault(),
+            "untouched old defaults migrate to new light/frosted default");
+        check(AppTheme.STYLE_PAPER_INK.equals(new AppTheme("soft_eye", "light").style), "removed style falls back to paper_ink");
 
-        // 3. All curated palettes (6 styles × light/dark) meet WCAG 2.2 AA contrast thresholds
-        check(AppTheme.STYLES.length == 6, "exposes 6 curated visual styles");
+        // 3. All curated palettes (4 styles × light/dark) meet WCAG 2.2 AA contrast thresholds
+        check(AppTheme.STYLES.length == 4, "exposes 4 curated visual styles");
         for (AppTheme.StyleOption opt : AppTheme.STYLES) {
             for (boolean dark : new boolean[]{false, true}) {
                 AppTheme.Palette p = AppTheme.paletteFor(opt.id, dark);
@@ -71,7 +76,7 @@ public final class AppThemeTest {
         }
 
         // 3b. Accent overrides stay legible on every curated surface, in both light and dark
-        check(AppTheme.ACCENTS.length == 6, "exposes theme-follow plus 5 accent overrides");
+        check(AppTheme.ACCENTS.length == 4, "exposes theme-follow plus 3 accent overrides");
         for (AppTheme.AccentOption accent : AppTheme.ACCENTS) {
             if (AppTheme.ACCENT_THEME.equals(accent.id)) continue;
             for (AppTheme.StyleOption opt : AppTheme.STYLES) {
@@ -91,19 +96,19 @@ public final class AppThemeTest {
         }
 
         // 3c. Accent / glass mode are orthogonal to style, survive JSON, and reject unknown values
-        AppTheme accented = def.withAccent(AppTheme.ACCENT_INDIGO).withGlassMode(AppTheme.GLASS_SOLID);
-        check(AppTheme.ACCENT_INDIGO.equals(accented.accent) && AppTheme.GLASS_SOLID.equals(accented.glassMode), "accent and glass mode stored");
+        AppTheme accented = def.withAccent(AppTheme.ACCENT_BLUE).withGlassMode(AppTheme.GLASS_SOLID);
+        check(AppTheme.ACCENT_BLUE.equals(accented.accent) && AppTheme.GLASS_SOLID.equals(accented.glassMode), "accent and glass mode stored");
         check(!accented.isDefault(), "accent override makes the theme non-default");
         check(accented.equals(AppTheme.fromJsonString(accented.toJson().toString())), "accent + glass mode round-trip");
-        check(!accented.equals(def.withAccent(AppTheme.ACCENT_INDIGO)), "glass mode participates in equality");
+        check(!accented.equals(def.withAccent(AppTheme.ACCENT_BLUE)), "glass mode participates in equality");
         AppTheme garbage = new AppTheme(AppTheme.STYLE_GRAPHITE, AppTheme.NIGHT_DARK, "neon", "mirror");
         check(AppTheme.ACCENT_THEME.equals(garbage.accent) && AppTheme.GLASS_ADAPTIVE.equals(garbage.glassMode), "unknown accent/glass fall back");
         check(AppTheme.STYLE_GRAPHITE.equals(garbage.style) && AppTheme.NIGHT_DARK.equals(garbage.nightMode), "unknown accent does not disturb style/nightMode");
         AppTheme follow = new AppTheme(AppTheme.STYLE_OCEAN_BLUE, AppTheme.NIGHT_LIGHT);
-        check(AppTheme.ACCENT_THEME.equals(follow.accent) && AppTheme.GLASS_ADAPTIVE.equals(follow.glassMode), "two-arg constructor keeps defaults for new fields");
+        check(AppTheme.ACCENT_THEME.equals(follow.accent) && AppTheme.GLASS_FROSTED.equals(follow.glassMode), "two-arg constructor keeps defaults for new fields");
         check(follow.palette(false).primary == AppTheme.paletteFor(AppTheme.STYLE_OCEAN_BLUE, false).primary, "theme-follow accent returns the base palette untouched");
         check("石墨极简 · 始终深色".equals(garbage.summary()), "summary names style and night mode");
-        check("石墨极简 · 始终深色 · 靛青".equals(garbage.withAccent(AppTheme.ACCENT_INDIGO).summary()), "summary appends accent label when overridden");
+        check("石墨极简 · 始终深色 · 晴空蓝".equals(garbage.withAccent(AppTheme.ACCENT_BLUE).summary()), "summary appends accent label when overridden");
         check("不透明".equals(AppTheme.glassLabel(AppTheme.GLASS_SOLID)) && "自适应".equals(AppTheme.glassLabel("nonsense")), "glass labels with fallback");
 
         // 4. Explicit priority between global theme and custom CardStyle
@@ -132,7 +137,7 @@ public final class AppThemeTest {
 
         AppTheme afterStackedTheme = darkCustom.applyPreset(AppTheme.PRESET_STACKED_DECK);
         CardStyle afterStackedCard = AppTheme.applyPresetToCard(customPhotoQuote, AppTheme.PRESET_STACKED_DECK);
-        check(AppTheme.STYLE_SOFT_EYE.equals(afterStackedTheme.style) && AppTheme.NIGHT_DARK.equals(afterStackedTheme.nightMode),
+        check(AppTheme.STYLE_OCEAN_BLUE.equals(afterStackedTheme.style) && AppTheme.NIGHT_DARK.equals(afterStackedTheme.nightMode),
             "applying stacked_deck preset updates visual style while preserving nightMode");
         check(afterStackedCard.isStackedLayout() && CardStyle.PROGRESS_SEGMENTS.equals(afterStackedCard.progressStyle),
             "applying stacked_deck preset sets stacked layout and segmented progress");
@@ -149,7 +154,7 @@ public final class AppThemeTest {
 
         AppTheme afterImmersiveTheme = afterStackedTheme.applyPreset(AppTheme.PRESET_QUIET_IMMERSIVE);
         CardStyle afterImmersiveCard = AppTheme.applyPresetToCard(afterStackedCard, AppTheme.PRESET_QUIET_IMMERSIVE);
-        check(AppTheme.STYLE_SLATE_MIST.equals(afterImmersiveTheme.style)
+        check(AppTheme.STYLE_GRAPHITE.equals(afterImmersiveTheme.style)
             && AppTheme.NIGHT_DARK.equals(afterImmersiveTheme.nightMode)
             && afterImmersiveCard.isImmersiveLayout()
             && CardStyle.PROGRESS_RING.equals(afterImmersiveCard.progressStyle)

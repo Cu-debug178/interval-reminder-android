@@ -229,7 +229,7 @@ final class CardSurfaceView extends LinearLayout {
             return;
         }
 
-        // Default paper respects the active global AppTheme visual style (paper_ink / soft_eye / slate_mist).
+        // Default paper respects the active global AppTheme visual style (the four curated styles).
         int defaultColor;
         if (darkMode) {
             defaultColor = Theme.DARK ? Theme.SURFACE : DARK_PAPER_SURFACE;

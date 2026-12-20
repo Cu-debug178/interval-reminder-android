@@ -4,21 +4,17 @@ import org.json.JSONObject;
 
 /**
  * Pure-Java global visual style and light/dark strategy model.
- * Separates visual style (six curated palettes) from night-mode policy (system / light / dark),
+ * Separates visual style (four curated palettes) from night-mode policy (system / light / dark),
  * an optional accent override, and the navigation glass mode, so each choice stays orthogonal.
  */
 public final class AppTheme {
     public static final String STYLE_PAPER_INK = "paper_ink";
-    public static final String STYLE_SOFT_EYE = "soft_eye";
-    public static final String STYLE_SLATE_MIST = "slate_mist";
     public static final String STYLE_ROSE_QUARTZ = "rose_quartz";
     public static final String STYLE_OCEAN_BLUE = "ocean_blue";
     public static final String STYLE_GRAPHITE = "graphite";
 
     public static final String ACCENT_THEME = "theme";
-    public static final String ACCENT_PINE = "pine";
     public static final String ACCENT_BLUE = "blue";
-    public static final String ACCENT_INDIGO = "indigo";
     public static final String ACCENT_ROSE = "rose";
     public static final String ACCENT_COPPER = "copper";
 
@@ -63,17 +59,17 @@ public final class AppTheme {
         ),
         new DesignPreset(
             PRESET_STACKED_DECK,
-            "松林叠卡",
-            "柔和护眼 · 堆叠卡片（右记/左忘）· 分段刻度",
-            STYLE_SOFT_EYE,
+            "海蓝叠卡",
+            "海蓝阅读 · 堆叠卡片（右记/左忘）· 分段刻度",
+            STYLE_OCEAN_BLUE,
             CardStyle.LAYOUT_STACKED,
             CardStyle.PROGRESS_SEGMENTS
         ),
         new DesignPreset(
             PRESET_QUIET_IMMERSIVE,
-            "静谧全屏",
-            "静谧青灰 · 全屏沉浸 · 紧凑环形",
-            STYLE_SLATE_MIST,
+            "石墨全屏",
+            "石墨极简 · 全屏沉浸 · 紧凑环形",
+            STYLE_GRAPHITE,
             CardStyle.LAYOUT_IMMERSIVE,
             CardStyle.PROGRESS_RING
         )
@@ -98,16 +94,12 @@ public final class AppTheme {
     public static final StyleOption[] STYLES = {
         new StyleOption(STYLE_PAPER_INK, "纸墨清爽", "暖白宣纸与松墨绿，默认阅读风格",
             0xFFF6F5F1, 0xFF1F5A4C, 0xFF121614, 0xFF74B8A4),
-        new StyleOption(STYLE_SOFT_EYE, "柔和护眼", "温润淡苔纸面，降低长时间复习眩光",
-            0xFFF2EFE6, 0xFF355C45, 0xFF151813, 0xFF7CB494),
-        new StyleOption(STYLE_SLATE_MIST, "静谧青灰", "清透雾灰纸面与黛青强调色",
-            0xFFF1F4F6, 0xFF285A70, 0xFF12161A, 0xFF73B2CE),
         new StyleOption(STYLE_ROSE_QUARTZ, "蔷薇暖纸", "微暖粉纸与陶玫色，柔和但不甜腻",
-            0xFFF8F3F2, 0xFF965064, 0xFF1C1417, 0xFFE0A4B4),
+            0xFFF9ECEC, 0xFF8E3A56, 0xFF221418, 0xFFE3A9BC),
         new StyleOption(STYLE_OCEAN_BLUE, "海蓝阅读", "清爽雾蓝纸面，适合安静的长时间阅读",
-            0xFFF1F5F8, 0xFF2C6285, 0xFF11181F, 0xFF89BDE0),
+            0xFFEAF2F8, 0xFF17567F, 0xFF0D1B29, 0xFF8FC1E4),
         new StyleOption(STYLE_GRAPHITE, "石墨极简", "中性灰阶与克制的蓝灰强调",
-            0xFFF4F4F3, 0xFF455560, 0xFF141718, 0xFFADC3D1)
+            0xFFECECEC, 0xFF333F47, 0xFF131516, 0xFFB8C4CB)
     };
 
     public static final class AccentOption {
@@ -121,9 +113,7 @@ public final class AppTheme {
 
     public static final AccentOption[] ACCENTS = {
         new AccentOption(ACCENT_THEME, "跟随风格", 0, 0),
-        new AccentOption(ACCENT_PINE, "松绿", 0xFF1F5A4C, 0xFF2C7E6B),
         new AccentOption(ACCENT_BLUE, "晴空蓝", 0xFF226596, 0xFF2876AF),
-        new AccentOption(ACCENT_INDIGO, "靛青", 0xFF5355A5, 0xFF6466C7),
         new AccentOption(ACCENT_ROSE, "陶玫", 0xFF965064, 0xFFA7596F),
         new AccentOption(ACCENT_COPPER, "赤陶", 0xFF915334, 0xFFA55F3B)
     };
@@ -172,7 +162,7 @@ public final class AppTheme {
     public final String glassMode;
 
     public AppTheme(String style, String nightMode) {
-        this(style, nightMode, ACCENT_THEME, GLASS_ADAPTIVE);
+        this(style, nightMode, ACCENT_THEME, GLASS_FROSTED);
     }
 
     public AppTheme(String style, String nightMode, String accent, String glassMode) {
@@ -183,12 +173,12 @@ public final class AppTheme {
     }
 
     public static AppTheme defaults() {
-        return new AppTheme(STYLE_PAPER_INK, NIGHT_SYSTEM, ACCENT_THEME, GLASS_ADAPTIVE);
+        return new AppTheme(STYLE_PAPER_INK, NIGHT_LIGHT, ACCENT_THEME, GLASS_FROSTED);
     }
 
     public boolean isDefault() {
-        return STYLE_PAPER_INK.equals(style) && NIGHT_SYSTEM.equals(nightMode)
-            && ACCENT_THEME.equals(accent) && GLASS_ADAPTIVE.equals(glassMode);
+        return STYLE_PAPER_INK.equals(style) && NIGHT_LIGHT.equals(nightMode)
+            && ACCENT_THEME.equals(accent) && GLASS_FROSTED.equals(glassMode);
     }
 
     public AppTheme withStyle(String nextStyle) {
@@ -221,77 +211,45 @@ public final class AppTheme {
         String s = normalizeStyle(styleId);
         if (STYLE_ROSE_QUARTZ.equals(s)) {
             return dark ? new Palette(true,
-                0xFF1C1417, 0xFF282025, 0xFF372B30, 0xFF493A41,
+                0xFF221418, 0xFF301C22, 0xFF40262E, 0xFF553540,
                 0xFFF5ECEF, 0xFFD1BFC7, 0xFFA894A0,
-                0xFFC4889A, 0xFFA77185, 0xFF432D37, 0xFFE0A4B4, 0xFF24151B,
+                0xFFD69AAD, 0xFFBE7E93, 0xFF4A2836, 0xFFE3A9BC, 0xFF24151B,
                 0xFFE7A394, 0xFF442A28, 0xFFE0BD7D, 0xFF3F3325, 0x99130D10,
                 0x20F5ECEF, 0x38FFFFFF, 0x30E0A4B4)
                 : new Palette(false,
-                0xFFF8F3F2, 0xFFFFFCFB, 0xFFEFE4E3, 0xFFE3D4D5,
+                0xFFF9ECEC, 0xFFFFF9F9, 0xFFF3DCDC, 0xFFE8C9CC,
                 0xFF312527, 0xFF66565B, 0xFF78676C,
-                0xFF965064, 0xFF7A3E50, 0xFFF3E2E8, 0xFFC08D9F, 0xFFFFFFFF,
+                0xFF8E3A56, 0xFF732C44, 0xFFF6DDE6, 0xFFC08D9F, 0xFFFFFFFF,
                 0xFF9E4B37, 0xFFF5E3DE, 0xFF855E1B, 0xFFF6ECD5, 0x66312527,
-                0x16312527, 0x38FFFFFF, 0x24965064);
+                0x16312527, 0x38FFFFFF, 0x248E3A56);
         }
         if (STYLE_OCEAN_BLUE.equals(s)) {
             return dark ? new Palette(true,
-                0xFF11181F, 0xFF1A232D, 0xFF25323D, 0xFF34434F,
+                0xFF0D1B29, 0xFF16293C, 0xFF1F3850, 0xFF2E4C68,
                 0xFFEAF1F6, 0xFFB9C7D4, 0xFF90A2B1,
-                0xFF77A7CA, 0xFF5F8EAD, 0xFF263B4B, 0xFF89BDE0, 0xFF101D27,
+                0xFF7FB3D9, 0xFF6598BE, 0xFF1E3D57, 0xFF8FC1E4, 0xFF101D27,
                 0xFFE0A091, 0xFF422A28, 0xFFDFBD7F, 0xFF3C3225, 0x990A1016,
                 0x20EAF1F6, 0x38FFFFFF, 0x3089BDE0)
                 : new Palette(false,
-                0xFFF1F5F8, 0xFFFBFDFE, 0xFFE3EBF1, 0xFFD4DFE7,
+                0xFFEAF2F8, 0xFFF7FBFD, 0xFFDCE9F3, 0xFFC7DAE9,
                 0xFF1B2933, 0xFF4F616E, 0xFF61727E,
-                0xFF2C6285, 0xFF204E6C, 0xFFE0EDF5, 0xFF89ADC4, 0xFFFFFFFF,
+                0xFF17567F, 0xFF114366, 0xFFD9EAF5, 0xFF7FA8C4, 0xFFFFFFFF,
                 0xFF9E4B37, 0xFFF5E3DE, 0xFF855E1B, 0xFFF6ECD5, 0x661B2933,
-                0x161B2933, 0x38FFFFFF, 0x242C6285);
+                0x161B2933, 0x38FFFFFF, 0x2417567F);
         }
         if (STYLE_GRAPHITE.equals(s)) {
             return dark ? new Palette(true,
-                0xFF141718, 0xFF1E2325, 0xFF2A3033, 0xFF3A4347,
+                0xFF131516, 0xFF1D2022, 0xFF282C2E, 0xFF383E40,
                 0xFFF0F2F2, 0xFFC0C9CC, 0xFF96A3A8,
-                0xFF91A9B7, 0xFF77919F, 0xFF303F48, 0xFFADC3D1, 0xFF152026,
+                0xFFA9B8BF, 0xFF8FA1A9, 0xFF2E383D, 0xFFB8C4CB, 0xFF152026,
                 0xFFE0A091, 0xFF422A28, 0xFFDFBD7F, 0xFF3C3225, 0x990C1012,
                 0x20F0F2F2, 0x38FFFFFF, 0x30ADC3D1)
                 : new Palette(false,
-                0xFFF4F4F3, 0xFFFCFCFB, 0xFFE8E9E7, 0xFFD8DBD9,
+                0xFFECECEC, 0xFFFAFAFA, 0xFFDEDEDE, 0xFFCFCFCF,
                 0xFF24292B, 0xFF586165, 0xFF687175,
-                0xFF455560, 0xFF35434C, 0xFFE3E9ED, 0xFF91A6B1, 0xFFFFFFFF,
+                0xFF333F47, 0xFF252F36, 0xFFDEE3E6, 0xFF85969F, 0xFFFFFFFF,
                 0xFF9E4B37, 0xFFF5E3DE, 0xFF855E1B, 0xFFF6ECD5, 0x6624292B,
-                0x1624292B, 0x38FFFFFF, 0x24455560);
-        }
-        if (STYLE_SOFT_EYE.equals(s)) {
-            if (dark) {
-                return new Palette(true,
-                    0xFF151813, 0xFF1E221B, 0xFF282D24, 0xFF343B2F,
-                    0xFFEFECE2, 0xFFBEBCAE, 0xFF959484,
-                    0xFF417D5B, 0xFF356A4C, 0xFF24342A, 0xFF7CB494, 0xFFFFFFFF,
-                    0xFFD47056, 0xFF3B241E, 0xFFD9A84E, 0xFF372E1B, 0x990A0C09,
-                    0x20EFECE2, 0x38FFFFFF, 0x307CB494);
-            }
-            return new Palette(false,
-                0xFFF2EFE6, 0xFFFAF7F0, 0xFFE8E3D5, 0xFFDCD6C5,
-                0xFF22261E, 0xFF52594B, 0xFF676E60,
-                0xFF355C45, 0xFF2A4B37, 0xFFE2ECE3, 0xFF6F9A7E, 0xFFFFFFFF,
-                0xFFA34732, 0xFFF4E4DD, 0xFF835B16, 0xFFF5EBCE, 0x66171A15,
-                0x1622261E, 0x38FFFFFF, 0x24355C45);
-        }
-        if (STYLE_SLATE_MIST.equals(s)) {
-            if (dark) {
-                return new Palette(true,
-                    0xFF12161A, 0xFF1B2127, 0xFF242C34, 0xFF303B45,
-                    0xFFEDF2F6, 0xFFB2C0CB, 0xFF8A98A4,
-                    0xFF347490, 0xFF2A6179, 0xFF1E323D, 0xFF73B2CE, 0xFFFFFFFF,
-                    0xFFD46A5E, 0xFF3B2321, 0xFFD6A44C, 0xFF362D1B, 0x99090C0F,
-                    0x20EDF2F6, 0x38FFFFFF, 0x3073B2CE);
-            }
-            return new Palette(false,
-                0xFFF1F4F6, 0xFFFFFFFF, 0xFFE6ECEF, 0xFFD9E1E6,
-                0xFF182127, 0xFF4D5B65, 0xFF64727C,
-                0xFF285A70, 0xFF1F495C, 0xFFE1EEF4, 0xFF6897AE, 0xFFFFFFFF,
-                0xFFA8443A, 0xFFF6E6E4, 0xFF855D16, 0xFFF6ECD8, 0x6612161A,
-                0x16182127, 0x38FFFFFF, 0x24285A70);
+                0x1624292B, 0x38FFFFFF, 0x24333F47);
         }
         // Default: paper_ink
         if (dark) {
@@ -417,12 +375,19 @@ public final class AppTheme {
 
     public static AppTheme fromJson(JSONObject obj) {
         if (obj == null) return defaults();
-        return new AppTheme(
+        AppTheme theme = new AppTheme(
             obj.optString("style", STYLE_PAPER_INK),
-            obj.optString("nightMode", NIGHT_SYSTEM),
+            obj.optString("nightMode", NIGHT_LIGHT),
             obj.optString("accent", ACCENT_THEME),
-            obj.optString("glassMode", GLASS_ADAPTIVE)
+            obj.optString("glassMode", GLASS_FROSTED)
         );
+        // Pre-0.10.1 untouched installs stored the old defaults (system + adaptive glass);
+        // treat that exact combination as "never customized" so the new light/frosted default applies.
+        if (STYLE_PAPER_INK.equals(theme.style) && NIGHT_SYSTEM.equals(theme.nightMode)
+                && ACCENT_THEME.equals(theme.accent) && GLASS_ADAPTIVE.equals(theme.glassMode)) {
+            return defaults();
+        }
+        return theme;
     }
 
     public static AppTheme fromJsonString(String raw) {
@@ -440,8 +405,8 @@ public final class AppTheme {
     }
 
     public static String normalizeNightMode(String value) {
-        if (NIGHT_LIGHT.equals(value) || NIGHT_DARK.equals(value)) return value;
-        return NIGHT_SYSTEM;
+        if (NIGHT_SYSTEM.equals(value) || NIGHT_DARK.equals(value)) return value;
+        return NIGHT_LIGHT;
     }
 
     public static String normalizeAccent(String value) {
